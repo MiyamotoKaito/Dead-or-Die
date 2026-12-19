@@ -41,12 +41,15 @@ namespace DeadOrDie.Mock
             }
         }
 
-        public static SpriteRenderer CreateBox(string name, Transform parent, Color color, int order)
+        public static SpriteRenderer CreateBox(string name, Transform parent, Color color, int order) =>
+            Create(name, parent, White, color, order);
+
+        public static SpriteRenderer Create(string name, Transform parent, Sprite sprite, Color color, int order)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = White;
+            sr.sprite = sprite;
             if (Unlit != null) sr.sharedMaterial = Unlit;
             sr.color = color;
             sr.sortingOrder = order;

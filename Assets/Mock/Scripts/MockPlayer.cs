@@ -26,6 +26,13 @@ namespace DeadOrDie.Mock
         SpriteRenderer blade;
         static readonly Color BodyColor = new Color(0.30f, 0.75f, 1f);
 
+        /// <summary>パーツで描くキャラの見た目（null なら箱で描く）。</summary>
+        public MockPuppet Puppet { get; private set; }
+        public MockCharacter Character { get; private set; }
+        public Color SparkColor => Character != null ? Character.SparkColor : new Color(1f, 0.95f, 0.7f);
+        public bool IsDashing => state == State.Dash;
+        public Vector2 ViewScale => VisualScale;
+
         public bool IsActing => state != State.Neutral;
         public string StateLabel => state == State.Move ? CurrentMove.Name : state == State.Dash ? "ダッシュ" : (Grounded ? "地上" : "空中");
 
@@ -33,6 +40,22 @@ namespace DeadOrDie.Mock
         {
             base.Init(world, pos, color, order);
             blade = MockSprites.CreateBox("Blade", transform, new Color(0.9f, 0.95f, 1f), order + 1);
+        }
+
+        /// <summary>キャラを差し替える（技・見た目）。状態はニュートラルに戻す。</summary>
+        public void SetCharacter(MockCharacter c)
+        {
+            Character = c;
+            Moves = c.CreateMoves();
+            if (c.UsePuppet && Puppet == null) Puppet = MockPuppet.Create(transform, 11);
+            if (!c.UsePuppet && Puppet != null)
+            {
+                Destroy(Puppet.gameObject);
+                Puppet = null;
+            }
+            Body.enabled = Puppet == null;
+            blade.enabled = Puppet == null;
+            EnterNeutral();
         }
 
         public void Tick()
@@ -87,6 +110,8 @@ namespace DeadOrDie.Mock
         {
             MoveFrame++;
             var m = CurrentMove;
+            foreach (var ev in m.Events)
+                if (ev.Frame == MoveFrame) ev.Fx(this);
 
             bool vxSet = false;
             foreach (var imp in m.Impulses)
@@ -193,7 +218,11 @@ namespace DeadOrDie.Mock
             else Vel.x = Mathf.MoveTowards(Vel.x, Facing * World.RunSpeed, 120f * MockWorld.Dt);
             if (air && dashFrame <= World.DashFrames) Vel.y = 0f;
 
-            if (dashFrame % 2 == 0) MockVfx.Afterimage(Pos, Size, new Color(0.3f, 0.75f, 1f, 0.5f));
+            if (dashFrame % 2 == 0)
+            {
+                if (Puppet != null) Puppet.Afterimage(new Color(0.55f, 0.85f, 1f, 0.4f));
+                else MockVfx.Afterimage(Pos, Size, new Color(0.3f, 0.75f, 1f, 0.5f));
+            }
 
             if (dashFrame >= 4 && TryAttackFrom(Grounded ? Moves.GroundDash : Moves.AirDash)) return;
             if (dashFrame >= 4 && TrySkill()) return;
@@ -264,8 +293,18 @@ namespace DeadOrDie.Mock
         /// <summary>攻撃判定の出始めに斬撃エフェクトを出す（Tick後に呼ばれる）。</summary>
         public void EmitSlashes()
         {
-            if (state != State.Move || MoveFrame == slashEmittedFrame) return;
+            if (state != State.Move)
+            {
+                if (Puppet != null) Puppet.TickTrail(this);
+                return;
+            }
+            if (MoveFrame == slashEmittedFrame) return; // ヒットストップ中は進めない
             slashEmittedFrame = MoveFrame;
+            if (Puppet != null)
+            {
+                Puppet.TickTrail(this); // パーツで描くキャラは剣の通り道を残像で見せる
+                return;
+            }
             foreach (var h in CurrentMove.Hits)
             {
                 if (MoveFrame != h.Start) continue;
@@ -279,6 +318,11 @@ namespace DeadOrDie.Mock
         public override void SyncView()
         {
             base.SyncView();
+            if (Puppet != null)
+            {
+                Puppet.Render(this, Time.deltaTime);
+                return;
+            }
             bool charging = state == State.Move && MoveFrame <= CurrentMove.ChargeUntil;
             if (charging)
             {

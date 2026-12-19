@@ -53,10 +53,19 @@ namespace DeadOrDie.Mock
         public int ChargeUntil;                     // このフレームまで「溜め」の見た目にする
         public Color SlashColor = new Color(0.75f, 0.95f, 1f, 0.95f);
         public float SlashWidth = 1f;               // 斬撃エフェクトの太さの倍率
+        public PoseClip Anim;                        // 体の動き（パーツで描くキャラ用）
+        public readonly List<MoveEvent> Events = new List<MoveEvent>(); // 特定フレームで出す演出
+    }
+
+    /// <summary>技の特定フレームで起こすこと（氷柱を出すなど）。</summary>
+    public sealed class MoveEvent
+    {
+        public int Frame;
+        public System.Action<MockPlayer> Fx;
     }
 
     /// <summary>刀のスピード型・仮キャラの技とコンボグラフ（弱・中・強の3ボタン）。</summary>
-    public sealed class MockMoveSet
+    public sealed partial class MockMoveSet
     {
         // コンボグラフの起点（実際には出ない、状態を表すだけの技）
         public readonly MockMove GroundIdle = new MockMove { Name = "(地上)" };

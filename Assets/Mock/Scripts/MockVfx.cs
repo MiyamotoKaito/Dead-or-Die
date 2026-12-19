@@ -2,21 +2,22 @@ using UnityEngine;
 
 namespace DeadOrDie.Mock
 {
-    /// <summary>斬撃・火花・残像の簡易エフェクト。実時間で動く。</summary>
+    /// <summary>斬撃・火花・残像・氷の簡易エフェクト。実時間で動く。</summary>
     public sealed class MockVfx : MonoBehaviour
     {
         static Transform root;
+        internal static Transform Root => root != null ? root : (root = new GameObject("MockVfx").transform);
 
         SpriteRenderer sr;
         float life, maxLife;
         Vector2 velocity;
+        float gravity, spin;
         Vector3 startScale, endScale;
         Color color;
 
-        static MockVfx Spawn(Vector2 pos, Vector3 scale, Vector3 endScale, float angle, Color color, float life, int order)
+        static MockVfx Spawn(Sprite sprite, Vector2 pos, Quaternion rot, Vector3 scale, Vector3 endScale, Color color, float life, int order)
         {
-            if (root == null) root = new GameObject("MockVfx").transform;
-            var sr = MockSprites.CreateBox("Vfx", root, color, order);
+            var sr = MockSprites.Create("Vfx", Root, sprite, color, order);
             var v = sr.gameObject.AddComponent<MockVfx>();
             v.sr = sr;
             v.life = v.maxLife = life;
@@ -24,10 +25,13 @@ namespace DeadOrDie.Mock
             v.startScale = scale;
             v.endScale = endScale;
             sr.transform.position = new Vector3(pos.x, pos.y, 0f);
-            sr.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            sr.transform.rotation = rot;
             sr.transform.localScale = scale;
             return v;
         }
+
+        static MockVfx Spawn(Vector2 pos, Vector3 scale, Vector3 endScale, float angle, Color color, float life, int order) =>
+            Spawn(MockSprites.White, pos, Quaternion.Euler(0f, 0f, angle), scale, endScale, color, life, order);
 
         /// <summary>細長い斬撃。太く出て細く消える。</summary>
         public static void Slash(Vector2 center, float length, float angle, Color color, float width = 1f)
@@ -61,6 +65,45 @@ namespace DeadOrDie.Mock
             Spawn(center, new Vector3(size.x, size.y, 1f), new Vector3(size.x, size.y, 1f), 0f, color, 0.18f, 5);
         }
 
+        /// <summary>スプライトをそのままの姿勢で写し取って薄く消す（剣筋・残像）。</summary>
+        public static void Ghost(Sprite sprite, Vector2 pos, Quaternion rot, Vector3 scale, Color color, float life, int order) =>
+            Spawn(sprite, pos, rot, scale, scale, color, life, order);
+
+        /// <summary>氷のかけら。重力で落ちながら回って消える。</summary>
+        public static void IceShards(Vector2 pos, int count, float speed = 7f)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float a = Random.Range(20f, 160f);
+                float s = Random.Range(0.08f, 0.2f);
+                var col = Color.Lerp(MockArt.IceMid, Color.white, Random.value * 0.6f);
+                var v = Spawn(MockArt.Diamond, pos, Quaternion.Euler(0f, 0f, Random.Range(0f, 90f)),
+                    new Vector3(s, s * 1.6f, 1f), new Vector3(s * 0.4f, s * 0.6f, 1f), col, Random.Range(0.3f, 0.55f), 32);
+                v.velocity = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad)) * Random.Range(speed * 0.5f, speed);
+                v.gravity = 25f;
+                v.spin = Random.Range(-720f, 720f);
+            }
+        }
+
+        /// <summary>地面から氷柱を一列に突き出す。dir の向きへ順番に生える。</summary>
+        public static void IceSpikes(Vector2 start, int dir, int count, float spacing, float height, float interval)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float h = height * Mathf.Lerp(0.75f, 1.15f, count <= 1 ? 1f : i / (float)(count - 1));
+                MockIceSpike.Spawn(start + new Vector2(dir * spacing * i, 0f), h, 0.45f + h * 0.12f, dir, i * interval);
+            }
+        }
+
+        /// <summary>足元から左右に氷柱を広げる。</summary>
+        public static void IceBurst(Vector2 center, int perSide, float spacing, float height)
+        {
+            MockIceSpike.Spawn(center, height * 1.2f, 0.7f, 1, 0f);
+            IceSpikes(center + new Vector2(spacing, 0f), 1, perSide, spacing, height, 0.03f);
+            IceSpikes(center - new Vector2(spacing, 0f), -1, perSide, spacing, height, 0.03f);
+            Impact(center + new Vector2(0f, 0.4f), MockArt.IceMid);
+        }
+
         void Update()
         {
             life -= Time.deltaTime;
@@ -70,11 +113,74 @@ namespace DeadOrDie.Mock
                 return;
             }
             float t = 1f - life / maxLife;
+            velocity.y -= gravity * Time.deltaTime;
             transform.position += (Vector3)(velocity * Time.deltaTime);
+            if (spin != 0f) transform.Rotate(0f, 0f, spin * Time.deltaTime);
             transform.localScale = Vector3.Lerp(startScale, endScale, t);
             var c = color;
             c.a *= 1f - t * t;
             sr.color = c;
+        }
+    }
+
+    /// <summary>地面から突き出して、少し残ってから砕ける氷柱。</summary>
+    public sealed class MockIceSpike : MonoBehaviour
+    {
+        const float Grow = 0.06f, Hold = 0.3f, Fade = 0.16f;
+
+        SpriteRenderer sr;
+        float delay, t, height, width;
+        bool started, shattered;
+
+        public static void Spawn(Vector2 basePos, float height, float width, int dir, float delay)
+        {
+            var sr = MockSprites.Create("IceSpike", MockVfx.Root, MockArt.IceSpike, Color.white, 29);
+            var s = sr.gameObject.AddComponent<MockIceSpike>();
+            s.sr = sr;
+            s.height = height;
+            s.width = width;
+            s.delay = delay;
+            sr.enabled = false;
+            sr.transform.position = new Vector3(basePos.x, basePos.y - 0.05f, 0f);
+            sr.transform.rotation = Quaternion.Euler(0f, 0f, -dir * Random.Range(4f, 16f)); // 進む向きへ少し傾ける
+            sr.transform.localScale = new Vector3(width, 0.01f, 1f);
+        }
+
+        void Update()
+        {
+            if (delay > 0f)
+            {
+                delay -= Time.deltaTime;
+                return;
+            }
+            if (!started)
+            {
+                started = true;
+                sr.enabled = true;
+                MockVfx.IceShards(transform.position, 3, 5f);
+            }
+
+            t += Time.deltaTime;
+            float h = t < Grow ? height * (1f - Mathf.Pow(1f - t / Grow, 3f)) : height;
+            float alpha = 1f;
+            if (t > Grow + Hold)
+            {
+                float k = (t - Grow - Hold) / Fade;
+                if (!shattered)
+                {
+                    shattered = true;
+                    MockVfx.IceShards(transform.position + transform.up * height * 0.5f, 6, 6f);
+                }
+                alpha = 1f - k;
+                h *= 1f - k * 0.35f;
+                if (k >= 1f)
+                {
+                    Destroy(gameObject);
+                    return;
+                }
+            }
+            transform.localScale = new Vector3(width, h, 1f);
+            sr.color = new Color(1f, 1f, 1f, alpha);
         }
     }
 }

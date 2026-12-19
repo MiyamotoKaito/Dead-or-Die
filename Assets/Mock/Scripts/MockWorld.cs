@@ -4,6 +4,15 @@ using UnityEngine.InputSystem;
 
 namespace DeadOrDie.Mock
 {
+    /// <summary>選べるキャラ1人分（技と見た目）。</summary>
+    public sealed class MockCharacter
+    {
+        public string Name;
+        public System.Func<MockMoveSet> CreateMoves;
+        public bool UsePuppet;
+        public Color SparkColor = new Color(1f, 0.95f, 0.7f);
+    }
+
     /// <summary>
     /// 手触り確認用モックの起点。ステージ・プレイヤー・敵を生成し、60Fの固定ステップで進める。
     /// 値はインスペクターから再生中に調整できる。
@@ -45,6 +54,13 @@ namespace DeadOrDie.Mock
         readonly List<MockDummy> dummies = new List<MockDummy>();
         readonly MockInput input = new MockInput();
 
+        readonly MockCharacter[] characters =
+        {
+            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f) },
+            new MockCharacter { Name = "刀（仮の箱キャラ）", CreateMoves = MockMoveSet.CreateKatana },
+        };
+        int characterIndex;
+
         float accumulator;
         Camera cam;
         float shake;
@@ -77,8 +93,8 @@ namespace DeadOrDie.Mock
             var pgo = new GameObject("MockPlayer");
             Player = pgo.AddComponent<MockPlayer>();
             Player.Input = input;
-            Player.Moves = MockMoveSet.CreateKatana();
             Player.Init(this, new Vector2(-4f, 0f), new Color(0.3f, 0.75f, 1f), 20);
+            Player.SetCharacter(characters[characterIndex]);
 
             for (int i = 0; i < DummyCount; i++)
             {
@@ -107,7 +123,7 @@ namespace DeadOrDie.Mock
         void AddSolid(Vector2 center, Vector2 size, bool oneWay, Color color)
         {
             Solids.Add(new MockSolid { Box = new Aabb(center, size), OneWay = oneWay });
-            var sr = MockSprites.CreateBox(oneWay ? "Platform" : "Solid", transform, color, 0);
+            var sr = MockSprites.CreateBox(oneWay ? "Platform" : "Solid", transform, color, oneWay ? 0 : 35); // 床と壁はキャラより手前（地面に刺した剣が床で隠れる）
             sr.transform.position = center;
             sr.transform.localScale = new Vector3(size.x, size.y, 1f);
         }
@@ -122,7 +138,10 @@ namespace DeadOrDie.Mock
             {
                 if (kb.f1Key.wasPressedThisFrame) ShowHitboxes = !ShowHitboxes;
                 if (kb.rKey.wasPressedThisFrame) foreach (var d in dummies) d.ResetToHome();
+                if (kb.tabKey.wasPressedThisFrame) SwitchCharacter();
             }
+            var pad = Gamepad.current;
+            if (pad != null && pad.selectButton.wasPressedThisFrame) SwitchCharacter();
 
             accumulator += Mathf.Min(Time.deltaTime, 0.1f);
             int steps = 0;
@@ -179,7 +198,8 @@ namespace DeadOrDie.Mock
                     var contact = new Vector2(
                         Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
                         Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
-                    MockVfx.Spark(contact, new Color(1f, 0.95f, 0.7f), hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
+                    MockVfx.Spark(contact, Player.SparkColor, hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
+                    if (Player.Puppet != null) MockVfx.IceShards(contact, hit.Damage >= 10 ? 8 : 3); // 氷の大剣は当たると氷が散る
                     if (hit.Zoom > 0f)
                     {
                         // 重い一撃：衝撃波とカメラの寄り
@@ -193,6 +213,12 @@ namespace DeadOrDie.Mock
                     if (comboCount > bestCombo) bestCombo = comboCount;
                 }
             }
+        }
+
+        void SwitchCharacter()
+        {
+            characterIndex = (characterIndex + 1) % characters.Length;
+            Player.SetCharacter(characters[characterIndex]);
         }
 
         public void Shake(float amount) => shake = Mathf.Max(shake, amount * ShakeScale);
@@ -245,7 +271,8 @@ namespace DeadOrDie.Mock
             GUILayout.BeginArea(new Rect(12, 10, 760, 300));
             GUILayout.Label("移動: A/D  上下: W/S  弱: J  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
             GUILayout.Label("パッド: 左スティック / □弱 △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
-            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット", style);
+            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え", style);
+            GUILayout.Label($"キャラ: {characters[characterIndex].Name}", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);
             GUILayout.Label($"スキル: {(Player.SkillCooldown > 0 ? $"クールダウン {Player.SkillCooldown}F" : "使用可")}", style);
