@@ -1,0 +1,251 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace DeadOrDie.Mock
+{
+    /// <summary>
+    /// 手触り確認用モックの起点。ステージ・プレイヤー・敵を生成し、60Fの固定ステップで進める。
+    /// 値はインスペクターから再生中に調整できる。
+    /// </summary>
+    public sealed class MockWorld : MonoBehaviour
+    {
+        public const float Dt = 1f / 60f;
+
+        [Header("移動")]
+        public float RunSpeed = 7.5f;
+        public float GroundAccel = 90f;
+        public float AirAccel = 45f;
+        public float JumpSpeed = 16f;
+        public int AirJumps = 1;
+        public float Gravity = 55f;
+        public float MaxFallSpeed = 25f;
+
+        [Header("ダッシュ")]
+        public float DashSpeed = 18f;
+        public int DashFrames = 9;
+        public int DashTotal = 15;
+        public int AirDashes = 1;
+
+        [Header("戦闘の手触り")]
+        [Range(0f, 3f)] public float HitstopScale = 1f;
+        [Range(0f, 3f)] public float ShakeScale = 1f;
+        public int InputBufferFrames = 8;
+        public int SkillCooldownFrames = 60;
+        public float AirHitFloat = 3.5f;
+        [Range(0.2f, 1.5f)] public float JuggleGravityScale = 0.8f;
+
+        [Header("表示")]
+        public bool ShowHitboxes = true;
+        public int DummyCount = 3;
+
+        public readonly List<MockSolid> Solids = new List<MockSolid>();
+        public MockPlayer Player { get; private set; }
+        readonly List<MockDummy> dummies = new List<MockDummy>();
+        readonly MockInput input = new MockInput();
+
+        float accumulator;
+        Camera cam;
+        float shake;
+        Vector3 camBase;
+
+        int comboCount, comboDamage, comboIdle;
+        int lastCombo, lastDamage, bestCombo;
+
+        readonly List<SpriteRenderer> debugBoxes = new List<SpriteRenderer>();
+        Transform debugRoot;
+
+        void Awake()
+        {
+            Application.targetFrameRate = 120;
+            cam = Camera.main;
+            if (cam != null)
+            {
+                cam.orthographicSize = 6f;
+                cam.backgroundColor = new Color(0.08f, 0.09f, 0.13f);
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                // モックでは色をそのまま見たいのでポストプロセスを切る
+                var camData = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+                if (camData != null) camData.renderPostProcessing = false;
+            }
+
+            BuildStage();
+
+            var pgo = new GameObject("MockPlayer");
+            Player = pgo.AddComponent<MockPlayer>();
+            Player.Input = input;
+            Player.Moves = MockMoveSet.CreateKatana();
+            Player.Init(this, new Vector2(-4f, 0f), new Color(0.3f, 0.75f, 1f), 20);
+
+            for (int i = 0; i < DummyCount; i++)
+            {
+                var dgo = new GameObject($"MockDummy{i}");
+                var d = dgo.AddComponent<MockDummy>();
+                d.Id = i + 1;
+                var pos = i == 2 ? new Vector2(6f, 3.5f) : new Vector2(1.5f + i * 2.5f, 0f); // 3体目は足場の上
+                d.Init(this, pos, new Color(0.9f, 0.35f, 0.35f), 10);
+                dummies.Add(d);
+            }
+
+            debugRoot = new GameObject("MockDebugBoxes").transform;
+            if (cam != null) camBase = new Vector3(Player.Pos.x, 3.5f, cam.transform.position.z);
+        }
+
+        void BuildStage()
+        {
+            AddSolid(new Vector2(0f, -1f), new Vector2(44f, 2f), false, new Color(0.25f, 0.27f, 0.33f));   // 床
+            AddSolid(new Vector2(-22.5f, 6f), new Vector2(1f, 16f), false, new Color(0.2f, 0.22f, 0.28f)); // 左壁
+            AddSolid(new Vector2(22.5f, 6f), new Vector2(1f, 16f), false, new Color(0.2f, 0.22f, 0.28f));  // 右壁
+            AddSolid(new Vector2(6f, 3.25f), new Vector2(4f, 0.5f), true, new Color(0.35f, 0.38f, 0.45f));  // 足場
+            AddSolid(new Vector2(-9f, 3.25f), new Vector2(5f, 0.5f), true, new Color(0.35f, 0.38f, 0.45f));
+            AddSolid(new Vector2(13f, 5.75f), new Vector2(4f, 0.5f), true, new Color(0.35f, 0.38f, 0.45f));
+        }
+
+        void AddSolid(Vector2 center, Vector2 size, bool oneWay, Color color)
+        {
+            Solids.Add(new MockSolid { Box = new Aabb(center, size), OneWay = oneWay });
+            var sr = MockSprites.CreateBox(oneWay ? "Platform" : "Solid", transform, color, 0);
+            sr.transform.position = center;
+            sr.transform.localScale = new Vector3(size.x, size.y, 1f);
+        }
+
+        void Update()
+        {
+            input.BufferFrames = InputBufferFrames;
+            input.Poll();
+
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.f1Key.wasPressedThisFrame) ShowHitboxes = !ShowHitboxes;
+                if (kb.rKey.wasPressedThisFrame) foreach (var d in dummies) d.ResetToHome();
+            }
+
+            accumulator += Mathf.Min(Time.deltaTime, 0.1f);
+            int steps = 0;
+            while (accumulator >= Dt && steps < 6)
+            {
+                Tick();
+                accumulator -= Dt;
+                steps++;
+            }
+
+            Player.SyncView();
+            foreach (var d in dummies) d.SyncView();
+            UpdateCamera();
+            DrawDebugBoxes();
+        }
+
+        void Tick()
+        {
+            Player.Tick();
+            foreach (var d in dummies) d.Tick();
+            Player.EmitSlashes();
+            ResolveHits();
+
+            // 誰も殴られていない時間が続いたらコンボを締める
+            bool anyInCombo = false;
+            foreach (var d in dummies) anyInCombo |= d.InCombo;
+            if (comboCount > 0)
+            {
+                comboIdle = anyInCombo ? 0 : comboIdle + 1;
+                if (comboIdle > 30)
+                {
+                    lastCombo = comboCount;
+                    lastDamage = comboDamage;
+                    comboCount = comboDamage = 0;
+                }
+            }
+
+            shake = Mathf.MoveTowards(shake, 0f, 1.2f * Dt);
+        }
+
+        void ResolveHits()
+        {
+            foreach (var (hit, box) in Player.ActiveHits())
+            {
+                foreach (var d in dummies)
+                {
+                    if (!d.CanBeHit || !box.Overlaps(d.Hurtbox)) continue;
+                    if (!Player.TryRegisterHit(d.Id, hit)) continue;
+
+                    d.ReceiveHit(hit, Player.Facing, HitstopScale);
+                    Player.OnHitLanded(hit);
+                    Shake(hit.Shake);
+
+                    var contact = new Vector2(
+                        Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
+                        Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
+                    MockVfx.Spark(contact, new Color(1f, 0.95f, 0.7f), hit.Damage >= 10 ? 10 : 6);
+
+                    comboCount++;
+                    comboDamage += hit.Damage;
+                    comboIdle = 0;
+                    if (comboCount > bestCombo) bestCombo = comboCount;
+                }
+            }
+        }
+
+        public void Shake(float amount) => shake = Mathf.Max(shake, amount * ShakeScale);
+
+        void UpdateCamera()
+        {
+            if (cam == null) return;
+            float targetX = Mathf.Clamp(Player.Pos.x, -12f, 12f);
+            float targetY = Mathf.Max(3.5f, Player.Pos.y + 1.5f);
+            float k = 1f - Mathf.Exp(-8f * Time.deltaTime);
+            camBase.x = Mathf.Lerp(camBase.x, targetX, k);
+            camBase.y = Mathf.Lerp(camBase.y, targetY, k);
+            Vector2 offset = shake > 0f ? Random.insideUnitCircle * shake : Vector2.zero;
+            cam.transform.position = camBase + (Vector3)offset;
+        }
+
+        void DrawDebugBoxes()
+        {
+            int used = 0;
+            if (ShowHitboxes)
+            {
+                Box(ref used, Player.Hurtbox, new Color(0.2f, 1f, 0.3f, 0.25f));
+                foreach (var d in dummies)
+                    if (d.CanBeHit) Box(ref used, d.Hurtbox, new Color(0.2f, 1f, 0.3f, 0.25f));
+                foreach (var (_, box) in Player.ActiveHits())
+                    Box(ref used, box, new Color(1f, 0.15f, 0.15f, 0.45f));
+            }
+            for (int i = used; i < debugBoxes.Count; i++) debugBoxes[i].enabled = false;
+        }
+
+        void Box(ref int used, Aabb box, Color color)
+        {
+            if (used >= debugBoxes.Count) debugBoxes.Add(MockSprites.CreateBox("DebugBox", debugRoot, color, 40));
+            var sr = debugBoxes[used++];
+            sr.enabled = true;
+            sr.color = color;
+            sr.transform.position = box.Center;
+            sr.transform.localScale = new Vector3(box.Size.x, box.Size.y, 1f);
+        }
+
+        void OnGUI()
+        {
+            var style = new GUIStyle(GUI.skin.label) { fontSize = 16 };
+            style.normal.textColor = Color.white;
+            GUILayout.BeginArea(new Rect(12, 10, 520, 300));
+            GUILayout.Label("移動: A/D  上下: W/S  攻撃: J  ジャンプ: Space  ダッシュ: K / Shift  スキル: L", style);
+            GUILayout.Label("パッド: 左スティック / □攻撃 ×ジャンプ ○・R1ダッシュ △スキル", style);
+            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット", style);
+            GUILayout.Space(8);
+            GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);
+            GUILayout.Label($"スキル: {(Player.SkillCooldown > 0 ? $"クールダウン {Player.SkillCooldown}F" : "使用可")}", style);
+            GUILayout.EndArea();
+
+            var big = new GUIStyle(GUI.skin.label) { fontSize = 34, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperRight };
+            big.normal.textColor = new Color(1f, 0.85f, 0.3f);
+            var small = new GUIStyle(style) { alignment = TextAnchor.UpperRight };
+            if (comboCount > 0)
+            {
+                GUI.Label(new Rect(Screen.width - 320, 20, 300, 44), $"{comboCount} HIT", big);
+                GUI.Label(new Rect(Screen.width - 320, 64, 300, 24), $"{comboDamage} DAMAGE", small);
+            }
+            GUI.Label(new Rect(Screen.width - 320, 92, 300, 24), $"前回 {lastCombo}HIT / {lastDamage}  最高 {bestCombo}HIT", small);
+        }
+    }
+}
