@@ -77,16 +77,7 @@ namespace DeadOrDie.Mock
         {
             if (TrySkill()) return true;
             if (TryDash()) return true;
-            if (Input.Has(MockButton.Attack))
-            {
-                Input.Consume(MockButton.Attack);
-                var input = CurrentComboInput();
-                MockMove m;
-                if (Grounded) m = input == ComboInput.UpAttack ? Moves.GroundUp : Moves.GroundAttack;
-                else m = input == ComboInput.DownAttack ? Moves.AirDown : Moves.AirAttack;
-                StartMove(m);
-                return true;
-            }
+            if (TryAttackFrom(Grounded ? Moves.GroundIdle : Moves.AirIdle)) return true;
             if (TryJump()) return true;
             return false;
         }
@@ -109,16 +100,7 @@ namespace DeadOrDie.Mock
             // キャンセル（優先度：スキル > ダッシュ > コンボ > ジャンプ）
             if (MoveFrame >= m.SkillCancelFrom && TrySkill()) return;
             if (MoveFrame >= m.DashCancelFrom && TryDash()) return;
-            if (MoveFrame >= m.ComboFrom && MoveFrame <= m.ComboTo && Input.Has(MockButton.Attack))
-            {
-                var next = Moves.Next(m, CurrentComboInput());
-                if (next != null)
-                {
-                    Input.Consume(MockButton.Attack);
-                    StartMove(next);
-                    return;
-                }
-            }
+            if (MoveFrame >= m.ComboFrom && MoveFrame <= m.ComboTo && TryAttackFrom(m)) return;
             if (MoveFrame >= m.JumpCancelFrom && hitThisMove && TryJump()) return;
 
             bool landed = Integrate(m.GravityScale);
@@ -136,12 +118,17 @@ namespace DeadOrDie.Mock
                 EnterNeutral();
                 return;
             }
-            if (MoveFrame >= m.Total) EnterNeutral();
+            if (MoveFrame >= m.Total)
+            {
+                // 一連の動作は、出し切ったら向きを保ったまま次の技へ自動で移る
+                if (m.FollowUp != null) StartMove(m.FollowUp, keepFacing: true);
+                else EnterNeutral();
+            }
         }
 
-        void StartMove(MockMove m)
+        void StartMove(MockMove m, bool keepFacing = false)
         {
-            if (Input.MoveX != 0f) Facing = Input.MoveX > 0 ? 1 : -1; // 技の出だしだけ振り向ける
+            if (!keepFacing && Input.MoveX != 0f) Facing = Input.MoveX > 0 ? 1 : -1; // 技の出だしだけ振り向ける
             state = State.Move;
             CurrentMove = m;
             MoveFrame = 0;
@@ -151,12 +138,35 @@ namespace DeadOrDie.Mock
             TickMove(); // 入力したTickから1フレーム目を進める
         }
 
-        ComboInput CurrentComboInput()
+        static readonly (MockButton input, AttackButton button)[] AttackButtons =
         {
-            // 攻撃ボタンを押した瞬間の方向を優先する（ヒットストップ中に離しても派生が出るように）
-            if (Input.AttackUp || Input.Up) return ComboInput.UpAttack;
-            if ((Input.AttackDown || Input.Down) && !Grounded) return ComboInput.DownAttack;
-            return ComboInput.Attack;
+            // 同時に押されていたら重い方を優先
+            (MockButton.Heavy, AttackButton.Heavy),
+            (MockButton.Medium, AttackButton.Medium),
+            (MockButton.Light, AttackButton.Light),
+        };
+
+        /// <summary>溜まっている攻撃入力から、コンボグラフで次の技を探して出す。</summary>
+        bool TryAttackFrom(MockMove from)
+        {
+            foreach (var (input, button) in AttackButtons)
+            {
+                if (!Input.Has(input)) continue;
+                var next = Moves.Next(from, button, DirFor(input));
+                if (next == null) continue; // つながらない入力は捨てずに残す（受付が開いたら出る）
+                Input.Consume(input);
+                StartMove(next);
+                return true;
+            }
+            return false;
+        }
+
+        AttackDir DirFor(MockButton b)
+        {
+            // 押した瞬間の方向を優先する（ヒットストップ中に離しても派生が出るように）
+            if (Input.UpFor(b)) return AttackDir.Up;
+            if (Input.DownFor(b)) return AttackDir.Down;
+            return AttackDir.Neutral;
         }
 
         // ---------------- Dash ----------------
@@ -185,12 +195,7 @@ namespace DeadOrDie.Mock
 
             if (dashFrame % 2 == 0) MockVfx.Afterimage(Pos, Size, new Color(0.3f, 0.75f, 1f, 0.5f));
 
-            if (dashFrame >= 4 && Input.Has(MockButton.Attack))
-            {
-                Input.Consume(MockButton.Attack);
-                StartMove(Grounded ? Moves.DashAttack : Moves.AirDashAttack);
-                return;
-            }
+            if (dashFrame >= 4 && TryAttackFrom(Grounded ? Moves.GroundDash : Moves.AirDash)) return;
             if (dashFrame >= 4 && TrySkill()) return;
             if (dashFrame >= 4 && TryJump()) return;
 
@@ -267,17 +272,35 @@ namespace DeadOrDie.Mock
                 var box = WorldBox(h);
                 float angle = Facing > 0 ? h.SlashAngle : 180f - h.SlashAngle;
                 float length = Mathf.Max(box.Size.x, box.Size.y) * 1.15f;
-                MockVfx.Slash(box.Center, length, angle, CurrentMove.SlashColor);
+                MockVfx.Slash(box.Center, length, angle, CurrentMove.SlashColor, CurrentMove.SlashWidth);
             }
         }
 
         public override void SyncView()
         {
             base.SyncView();
-            Body.color = state == State.Dash ? new Color(0.6f, 0.9f, 1f) :
-                         SkillCooldown > 0 && CurrentMove == Moves.Skill ? new Color(1f, 0.9f, 0.5f) : BodyColor;
-            // 刀の向き（攻撃中は前に突き出す）
-            bool attacking = state == State.Move;
+            bool charging = state == State.Move && MoveFrame <= CurrentMove.ChargeUntil;
+            if (charging)
+            {
+                // 溜め中は橙に明滅させて「来るぞ」を見せる
+                float t = Mathf.PingPong(Time.time * 18f, 1f);
+                Body.color = Color.Lerp(new Color(1f, 0.55f, 0.2f), new Color(1f, 0.9f, 0.6f), t);
+            }
+            else
+            {
+                Body.color = state == State.Dash ? new Color(0.6f, 0.9f, 1f) :
+                             SkillCooldown > 0 && CurrentMove == Moves.Skill ? new Color(1f, 0.9f, 0.5f) : BodyColor;
+            }
+
+            // 刀の向き（溜め中は背中側に振りかぶる、攻撃中は前に突き出す）
+            bool attacking = state == State.Move && !charging;
+            if (charging)
+            {
+                blade.transform.localPosition = new Vector3(-Facing * 0.45f, Size.y * 0.85f, 0f);
+                blade.transform.localScale = new Vector3(1.3f, 0.12f, 1f);
+                blade.transform.localRotation = Quaternion.Euler(0f, 0f, Facing * -35f);
+                return;
+            }
             blade.transform.localPosition = new Vector3(Facing * (attacking ? 0.75f : 0.35f), Size.y * 0.55f, 0f);
             blade.transform.localScale = new Vector3(attacking ? 1.1f : 0.15f, attacking ? 0.08f : 0.9f, 1f);
             blade.transform.localRotation = Quaternion.Euler(0f, 0f, attacking ? 0f : Facing * -20f);

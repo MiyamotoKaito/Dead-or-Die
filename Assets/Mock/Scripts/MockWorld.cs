@@ -30,6 +30,7 @@ namespace DeadOrDie.Mock
         [Header("戦闘の手触り")]
         [Range(0f, 3f)] public float HitstopScale = 1f;
         [Range(0f, 3f)] public float ShakeScale = 1f;
+        [Range(0f, 3f)] public float ZoomScale = 1f;
         public int InputBufferFrames = 8;
         public int SkillCooldownFrames = 60;
         public float AirHitFloat = 3.5f;
@@ -47,6 +48,8 @@ namespace DeadOrDie.Mock
         float accumulator;
         Camera cam;
         float shake;
+        float zoomPunch;
+        const float BaseOrthoSize = 6f;
         Vector3 camBase;
 
         int comboCount, comboDamage, comboIdle;
@@ -176,7 +179,13 @@ namespace DeadOrDie.Mock
                     var contact = new Vector2(
                         Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
                         Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
-                    MockVfx.Spark(contact, new Color(1f, 0.95f, 0.7f), hit.Damage >= 10 ? 10 : 6);
+                    MockVfx.Spark(contact, new Color(1f, 0.95f, 0.7f), hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
+                    if (hit.Zoom > 0f)
+                    {
+                        // 重い一撃：衝撃波とカメラの寄り
+                        MockVfx.Impact(contact, new Color(1f, 0.6f, 0.3f));
+                        ZoomPunch(hit.Zoom);
+                    }
 
                     comboCount++;
                     comboDamage += hit.Damage;
@@ -188,9 +197,14 @@ namespace DeadOrDie.Mock
 
         public void Shake(float amount) => shake = Mathf.Max(shake, amount * ShakeScale);
 
+        public void ZoomPunch(float amount) => zoomPunch = Mathf.Max(zoomPunch, amount * ZoomScale);
+
         void UpdateCamera()
         {
             if (cam == null) return;
+            // 寄ったあと、ヒットストップが明けてからゆっくり戻す
+            if (Player.Hitstop <= 0) zoomPunch = Mathf.MoveTowards(zoomPunch, 0f, 3f * Time.deltaTime);
+            cam.orthographicSize = BaseOrthoSize - zoomPunch;
             float targetX = Mathf.Clamp(Player.Pos.x, -12f, 12f);
             float targetY = Mathf.Max(3.5f, Player.Pos.y + 1.5f);
             float k = 1f - Mathf.Exp(-8f * Time.deltaTime);
@@ -228,9 +242,9 @@ namespace DeadOrDie.Mock
         {
             var style = new GUIStyle(GUI.skin.label) { fontSize = 16 };
             style.normal.textColor = Color.white;
-            GUILayout.BeginArea(new Rect(12, 10, 520, 300));
-            GUILayout.Label("移動: A/D  上下: W/S  攻撃: J  ジャンプ: Space  ダッシュ: K / Shift  スキル: L", style);
-            GUILayout.Label("パッド: 左スティック / □攻撃 ×ジャンプ ○・R1ダッシュ △スキル", style);
+            GUILayout.BeginArea(new Rect(12, 10, 760, 300));
+            GUILayout.Label("移動: A/D  上下: W/S  弱: J  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
+            GUILayout.Label("パッド: 左スティック / □弱 △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
             GUILayout.Label("F1: 判定表示  R: 敵の位置リセット", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);

@@ -3,7 +3,7 @@ using UnityEngine.InputSystem;
 
 namespace DeadOrDie.Mock
 {
-    public enum MockButton { Attack, Jump, Dash, Skill }
+    public enum MockButton { Light, Medium, Heavy, Jump, Dash, Skill }
 
     /// <summary>
     /// 入力の読み取りと先行入力バッファ。
@@ -11,22 +11,21 @@ namespace DeadOrDie.Mock
     /// </summary>
     public sealed class MockInput
     {
-        const int ButtonCount = 4;
-        readonly int[] age = { -1, -1, -1, -1 }; // -1 = 入力なし、0以上 = 押されてからの経過Tick
+        const int ButtonCount = 6;
+        readonly int[] age = { -1, -1, -1, -1, -1, -1 }; // -1 = 入力なし、0以上 = 押されてからの経過Tick
+        readonly bool[] pressedUp = new bool[ButtonCount];   // 押した瞬間に上が入っていたか
+        readonly bool[] pressedDown = new bool[ButtonCount]; // 押した瞬間に下が入っていたか
 
         public float MoveX { get; private set; }
         public bool Up { get; private set; }
         public bool Down { get; private set; }
-        /// <summary>攻撃ボタンを押した瞬間に上/下が入っていたか。</summary>
-        public bool AttackUp { get; private set; }
-        public bool AttackDown { get; private set; }
         public int BufferFrames = 8;
 
         public void Poll()
         {
             float x = 0f;
             bool up = false, down = false;
-            bool attack = false, jump = false, dash = false, skill = false;
+            var pressed = new bool[ButtonCount];
 
             var kb = Keyboard.current;
             if (kb != null)
@@ -36,10 +35,12 @@ namespace DeadOrDie.Mock
                 up |= kb.wKey.isPressed || kb.upArrowKey.isPressed;
                 down |= kb.sKey.isPressed || kb.downArrowKey.isPressed;
 
-                attack |= kb.jKey.wasPressedThisFrame;
-                jump |= kb.spaceKey.wasPressedThisFrame;
-                dash |= kb.kKey.wasPressedThisFrame || kb.leftShiftKey.wasPressedThisFrame;
-                skill |= kb.lKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Light] |= kb.jKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Medium] |= kb.kKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Heavy] |= kb.lKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Jump] |= kb.spaceKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Dash] |= kb.leftShiftKey.wasPressedThisFrame || kb.semicolonKey.wasPressedThisFrame;
+                pressed[(int)MockButton.Skill] |= kb.iKey.wasPressedThisFrame;
             }
 
             var gp = Gamepad.current;
@@ -50,35 +51,39 @@ namespace DeadOrDie.Mock
                 up |= v.y > 0.5f;
                 down |= v.y < -0.5f;
 
-                attack |= gp.buttonWest.wasPressedThisFrame;
-                jump |= gp.buttonSouth.wasPressedThisFrame;
-                dash |= gp.buttonEast.wasPressedThisFrame || gp.rightShoulder.wasPressedThisFrame;
-                skill |= gp.buttonNorth.wasPressedThisFrame;
+                pressed[(int)MockButton.Light] |= gp.buttonWest.wasPressedThisFrame;
+                pressed[(int)MockButton.Medium] |= gp.buttonNorth.wasPressedThisFrame;
+                pressed[(int)MockButton.Heavy] |= gp.buttonEast.wasPressedThisFrame;
+                pressed[(int)MockButton.Jump] |= gp.buttonSouth.wasPressedThisFrame;
+                pressed[(int)MockButton.Dash] |= gp.rightShoulder.wasPressedThisFrame || gp.rightTrigger.wasPressedThisFrame;
+                pressed[(int)MockButton.Skill] |= gp.leftShoulder.wasPressedThisFrame;
             }
 
             MoveX = Mathf.Clamp(x, -1f, 1f);
             Up = up;
             Down = down;
 
-            if (attack)
+            for (int i = 0; i < ButtonCount; i++)
             {
-                Press(MockButton.Attack);
-                AttackUp = up;
-                AttackDown = down;
+                if (!pressed[i]) continue;
+                age[i] = 0;
+                pressedUp[i] = up;
+                pressedDown[i] = down;
             }
-            if (jump) Press(MockButton.Jump);
-            if (dash) Press(MockButton.Dash);
-            if (skill) Press(MockButton.Skill);
         }
 
-        void Press(MockButton b) => age[(int)b] = 0;
-
         public bool Has(MockButton b) => age[(int)b] >= 0;
+
+        /// <summary>押した瞬間、または今、上が入っているか。</summary>
+        public bool UpFor(MockButton b) => pressedUp[(int)b] || Up;
+
+        /// <summary>押した瞬間、または今、下が入っているか。</summary>
+        public bool DownFor(MockButton b) => pressedDown[(int)b] || Down;
 
         public void Consume(MockButton b)
         {
             age[(int)b] = -1;
-            if (b == MockButton.Attack) AttackUp = AttackDown = false;
+            pressedUp[(int)b] = pressedDown[(int)b] = false;
         }
 
         /// <summary>1Tickぶん古くする。ヒットストップ中は呼ばない（止まっている間に仕込めるように）。</summary>
