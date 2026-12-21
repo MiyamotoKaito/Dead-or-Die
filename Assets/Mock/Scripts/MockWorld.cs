@@ -11,6 +11,20 @@ namespace DeadOrDie.Mock
         public System.Func<MockMoveSet> CreateMoves;
         public bool UsePuppet;
         public Color SparkColor = new Color(1f, 0.95f, 0.7f);
+        /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。null ならパーツで描く。</summary>
+        public string FramesFolder;
+
+        MockFrameSet frames;
+        bool framesLoaded;
+        public MockFrameSet Frames
+        {
+            get
+            {
+                if (!framesLoaded && FramesFolder != null) frames = MockFrameSet.Load(FramesFolder);
+                framesLoaded = true;
+                return frames;
+            }
+        }
     }
 
     /// <summary>
@@ -56,7 +70,7 @@ namespace DeadOrDie.Mock
 
         readonly MockCharacter[] characters =
         {
-            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f) },
+            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f), FramesFolder = "MaidFrames" },
             new MockCharacter { Name = "刀（仮の箱キャラ）", CreateMoves = MockMoveSet.CreateKatana },
         };
         int characterIndex;
@@ -139,6 +153,8 @@ namespace DeadOrDie.Mock
                 if (kb.f1Key.wasPressedThisFrame) ShowHitboxes = !ShowHitboxes;
                 if (kb.rKey.wasPressedThisFrame) foreach (var d in dummies) d.ResetToHome();
                 if (kb.tabKey.wasPressedThisFrame) SwitchCharacter();
+                if (kb.f2Key.wasPressedThisFrame && Player.Puppet != null)
+                    Player.Puppet.UseFrames(Player.Puppet.UsingFrames ? null : Player.Character.Frames); // 一枚絵とパーツ絵の見比べ
             }
             var pad = Gamepad.current;
             if (pad != null && pad.selectButton.wasPressedThisFrame) SwitchCharacter();
@@ -271,7 +287,7 @@ namespace DeadOrDie.Mock
             GUILayout.BeginArea(new Rect(12, 10, 760, 300));
             GUILayout.Label("移動: A/D  上下: W/S  弱: J  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
             GUILayout.Label("パッド: 左スティック / □弱 △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
-            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え", style);
+            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え  F2: 一枚絵/パーツ絵", style);
             GUILayout.Label($"キャラ: {characters[characterIndex].Name}", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);

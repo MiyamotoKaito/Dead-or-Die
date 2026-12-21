@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace DeadOrDie.Mock
@@ -7,12 +8,29 @@ namespace DeadOrDie.Mock
     {
         /// <summary>地上の姿勢。hand=手の方向, reach=腕の伸び, sword=剣の向き。</summary>
         public static Pose S(float hand, float reach, float sword, float lean = 8f, float bodyY = -0.06f, float two = 1f,
-            float ffx = 0.30f, float fbx = -0.26f, float bodyX = 0f, float flip = 0f, float ffy = 0.06f, float fby = 0.06f, float head = 0f) =>
+            float ffx = 0.30f, float fbx = -0.26f, float bodyX = 0f, float flip = 0f, float ffy = 0.06f, float fby = 0.06f, float head = 0f, float twist = 0f) =>
             new Pose
             {
                 HandAng = hand, HandReach = reach, Sword = sword, Lean = lean, BodyY = bodyY, TwoHand = two,
-                FootF = new Vector2(ffx, ffy), FootB = new Vector2(fbx, fby), BodyX = bodyX, Flip = flip, Head = head
+                FootF = new Vector2(ffx, ffy), FootB = new Vector2(fbx, fby), BodyX = bodyX, Flip = flip, Head = head, Twist = twist
             };
+
+        /// <summary>
+        /// 重い物を持つ構え：足を大きく開き、届かない分だけ腰を落とす（地上の攻撃姿勢に使う）。
+        /// </summary>
+        public static Pose Planted(Pose p)
+        {
+            const float Leg = 0.86f, Hip = 0.90f;
+            float ff = Mathf.Min(p.FootF.x * 1.35f + 0.06f, 0.62f);
+            float fb = Mathf.Max(p.FootB.x * 1.35f - 0.07f, -0.56f);
+            p.FootF.x = ff; p.FootB.x = fb;
+            // いちばん開いた足が地面に届く高さまで腰を下げる
+            float spread = Mathf.Max(Mathf.Abs(ff - p.BodyX - 0.03f), Mathf.Abs(fb - p.BodyX + 0.03f));
+            float low = Mathf.Min(p.FootF.y, p.FootB.y);
+            float need = low + Mathf.Sqrt(Mathf.Max(0.01f, Leg * Leg - spread * spread)) - Hip;
+            p.BodyY = Mathf.Min(p.BodyY, need);
+            return p;
+        }
 
         /// <summary>空中の姿勢（脚をたたむ）。</summary>
         public static Pose A(float hand, float reach, float sword, float lean = 6f, float two = 1f, float flip = 0f,
@@ -20,7 +38,7 @@ namespace DeadOrDie.Mock
             S(hand, reach, sword, lean, 0f, two, ffx, fbx, 0f, flip, ffy, fby);
 
         /// <summary>構え（攻撃の戻り先）。両手で剣を前に立てる。</summary>
-        public static readonly Pose Ready = S(-35f, 0.75f, 55f);
+        public static readonly Pose Ready = Planted(S(-35f, 0.75f, 55f, bodyY: -0.1f));
         /// <summary>待機。大剣を肩に担ぐ。</summary>
         public static readonly Pose Idle = S(-45f, 0.55f, 140f, lean: 4f, bodyY: -0.03f, two: 0f, ffx: 0.16f, fbx: -0.14f);
         public static readonly Pose JumpUp = A(-45f, 0.55f, 150f, lean: 4f, two: 0f, ffx: 0.18f, ffy: 0.42f, fbx: -0.1f, fby: 0.24f);
@@ -48,6 +66,59 @@ namespace DeadOrDie.Mock
         /// 氷の大剣を振るメイド。弱は小回りの突きと小振り、中は大剣の連撃、強は氷柱を伴う重い一撃。
         /// 刀より1段ずつ遅いぶん、判定が広く、当たると氷が出る。
         /// </summary>
+        /// <summary>大剣を大きくした分だけ、剣の攻撃判定を前に伸ばす（氷柱などの別判定はそのまま）。</summary>
+        static void GrowReach(MockMoveSet set)
+        {
+            const float Reach = 1.35f;
+            var seen = new HashSet<MockMove>();
+            void Grow(MockMove m)
+            {
+                if (m == null || !seen.Add(m)) return;
+                foreach (var h in m.Hits)
+                {
+                    if (h.Group != 0) continue;
+                    h.Offset.x *= Reach;
+                    h.Size = new Vector2(h.Size.x * 1.4f, h.Size.y * 1.2f);
+                }
+                Grow(m.LandMove);
+                Grow(m.FollowUp);
+            }
+            foreach (var e in set.edges)
+            {
+                Grow(e.Key);
+                foreach (var t in e.Value.Values) Grow(t);
+            }
+            Grow(set.Skill);
+        }
+
+        /// <summary>
+        /// 技の「発生（攻撃まで）」と「硬直（攻撃から終了まで）」を指定のフレーム数に合わせる。
+        /// 判定・移動・演出・受付・ポーズのキーを、発生前／持続／硬直の3区間ごとに伸び縮みさせる。
+        /// </summary>
+        static void Retime(MockMove m, int startup, int recovery)
+        {
+            if (m.Hits.Count == 0) return;
+            int s0 = int.MaxValue, e0 = 0;
+            foreach (var h in m.Hits) { s0 = Mathf.Min(s0, h.Start); e0 = Mathf.Max(e0, h.End); }
+            int t0 = m.Total, s1 = startup, e1 = s1 + (e0 - s0), t1 = e1 + recovery;
+            float F(float x)
+            {
+                if (x <= s0) return s0 <= 0 ? x : x * s1 / s0;
+                if (x <= e0) return x - s0 + s1;
+                return t0 <= e0 ? x - e0 + e1 : e1 + (x - e0) * (t1 - e1) / (float)(t0 - e0);
+            }
+            int R(int x) => x >= 900 ? x : Mathf.RoundToInt(F(x));
+            foreach (var h in m.Hits) { h.Start = R(h.Start); h.End = Mathf.Max(h.Start, R(h.End)); }
+            foreach (var i in m.Impulses) { i.Start = R(i.Start); i.End = Mathf.Max(i.Start, R(i.End)); }
+            foreach (var ev in m.Events) ev.Frame = R(ev.Frame);
+            m.ComboFrom = R(m.ComboFrom); m.ComboTo = m.ComboTo == t0 ? t1 : R(m.ComboTo);
+            m.DashCancelFrom = R(m.DashCancelFrom); m.JumpCancelFrom = R(m.JumpCancelFrom);
+            m.SkillCancelFrom = R(m.SkillCancelFrom); m.LandCheckFrom = R(m.LandCheckFrom);
+            m.ChargeUntil = R(m.ChargeUntil);
+            m.Anim?.Remap(F);
+            m.Total = t1;
+        }
+
         public static MockMoveSet CreateMaid()
         {
             var set = new MockMoveSet();
@@ -57,9 +128,13 @@ namespace DeadOrDie.Mock
             var midCol = new Color(0.62f, 0.9f, 1f, 0.95f);
             var heavyCol = new Color(0.88f, 0.98f, 1f, 1f);
             var ready = MaidPoses.Ready;
+            // 大剣を地面に突き立てて体重を預けた姿勢（切り上げの締めと氷結陣で共用）
+            var planted = MaidPoses.Planted(MaidPoses.S(-75f, 0.95f, -90f, lean: 22f, bodyY: -0.3f, ffx: 0.42f, fbx: -0.36f));
+            void Thud(MockMove m, int frame, float ahead, float power) =>
+                Fx(m, frame, p => MockVfx.GroundImpact(p.Stage, Ahead(p, ahead), power));
             Pose S(float hand, float reach, float sword, float lean = 8f, float bodyY = -0.06f, float two = 1f,
-                float ffx = 0.30f, float fbx = -0.26f, float bodyX = 0f, float flip = 0f, float ffy = 0.06f, float fby = 0.06f) =>
-                MaidPoses.S(hand, reach, sword, lean, bodyY, two, ffx, fbx, bodyX, flip, ffy, fby);
+                float ffx = 0.30f, float fbx = -0.26f, float bodyX = 0f, float flip = 0f, float ffy = 0.06f, float fby = 0.06f, float tw = 0f) =>
+                MaidPoses.Planted(MaidPoses.S(hand, reach, sword, lean, bodyY, two, ffx, fbx, bodyX, flip, ffy, fby, twist: tw));
             Pose A(float hand, float reach, float sword, float lean = 6f, float flip = 0f, float ffy = 0.36f, float fby = 0.24f, float ffx = 0.2f, float fbx = -0.14f) =>
                 MaidPoses.A(hand, reach, sword, lean, 1f, flip, ffx, ffy, fbx, fby);
 
@@ -70,19 +145,21 @@ namespace DeadOrDie.Mock
             l1.Hits.Add(H(2, 3, 1.75f, 1.2f, 1.9f, 0.6f, 2, 0.8f, 0f, 12, 2, 0.01f, 0, 0f));
             l1.Impulses.Add(I(1, 2, vx: 2f));
             l1.Anim = new PoseClip()
-                .K(0, S(-20f, 0.55f, 10f, lean: 4f))
-                .K(2, S(-5f, 1f, 2f, lean: 16f, bodyX: 0.08f, ffx: 0.42f), Out)
-                .K(4, S(-5f, 1f, 2f, lean: 16f, bodyX: 0.08f, ffx: 0.42f))
-                .K(10, S(-20f, 0.65f, 20f, lean: 8f));
+                .K(0, S(-25f, 0.45f, 12f, lean: -2f, tw: -1f))                                  // 肩を後ろへ引き、肘をたたむ
+                .K(1, S(-12f, 0.75f, 6f, lean: 8f, bodyX: 0.03f, ffx: 0.36f, tw: 0f), Out)      // 腰から先に前へ
+                .K(2, S(-5f, 1f, 2f, lean: 16f, bodyX: 0.08f, ffx: 0.42f, tw: 1f), Out)         // 肩ごと突き出す
+                .K(4, S(-8f, 1f, -4f, lean: 18f, bodyX: 0.09f, ffx: 0.42f, tw: 1.1f))           // 剣の重さで少し沈む
+                .K(10, S(-20f, 0.65f, 20f, lean: 8f, tw: 0.2f));
 
             var l2 = new MockMove { Name = "弱・小振り", Total = 11, ComboFrom = 4, ComboTo = 11, DashCancelFrom = 5, SkillCancelFrom = 4, JumpCancelFrom = 5, SlashColor = lightCol, SlashWidth = 0.6f };
             l2.Hits.Add(H(3, 4, 1.5f, 1.0f, 2.2f, 1.5f, 3, 0.8f, 0f, 13, 2, 0.015f, 0, -20f));
             l2.Impulses.Add(I(1, 2, vx: 2f));
             l2.Anim = new PoseClip()
-                .K(0, S(30f, 0.7f, 75f, lean: 4f))
-                .K(3, S(-25f, 1f, -15f, lean: 16f, bodyX: 0.06f, ffx: 0.4f), Out)
-                .K(5, S(-25f, 1f, -15f, lean: 16f, bodyX: 0.06f, ffx: 0.4f))
-                .K(11, S(-20f, 0.6f, 10f, lean: 6f));
+                .K(0, S(45f, 0.6f, 105f, lean: -2f, tw: -1f))                                   // 肩甲骨を寄せて剣を後ろへ倒す
+                .K(2, S(15f, 0.85f, 70f, lean: 8f, tw: -0.2f), Out)                             // 腕が先に下り、剣は遅れる
+                .K(3, S(-25f, 1f, -15f, lean: 16f, bodyX: 0.06f, ffx: 0.4f, tw: 1f), Out)       // 手首を返して剣が追い越す
+                .K(5, S(-35f, 0.95f, -40f, lean: 18f, bodyX: 0.07f, ffx: 0.42f, tw: 1.1f), Out) // 振り抜き
+                .K(11, S(-20f, 0.6f, 10f, lean: 6f, tw: 0.2f));
 
             MockMove AirLight(string name, Pose wind, Pose hit, int hitFrame, float angle)
             {
@@ -98,72 +175,94 @@ namespace DeadOrDie.Mock
             // =========================================================
             // 中：大剣の連撃（袈裟 → 逆袈裟 → 旋回 → 薙ぎ払い）
             // =========================================================
-            var g1 = new MockMove { Name = "中・袈裟斬り", Total = 18, ComboFrom = 7, ComboTo = 18, DashCancelFrom = 8, SkillCancelFrom = 7, JumpCancelFrom = 9, SlashColor = midCol };
+            var g1 = new MockMove { Name = "中・袈裟斬り", Total = 24, ComboFrom = 7, ComboTo = 24, DashCancelFrom = 8, SkillCancelFrom = 7, JumpCancelFrom = 9, SlashColor = midCol };
             g1.Hits.Add(H(5, 7, 1.4f, 1.1f, 2.6f, 2.0f, 7, 2.5f, 0f, 20, 5, 0.06f, 0, -40f));
             g1.Impulses.Add(I(1, 5, vx: 4f));
-            var g1End = S(-50f, 0.9f, -60f, lean: 20f, bodyY: -0.14f, ffx: 0.45f, bodyX: 0.08f);
+            var g1End = S(-62f, 0.95f, -72f, lean: 30f, bodyY: -0.22f, ffx: 0.54f, fbx: -0.3f, bodyX: 0.14f, tw: 1.1f);
+            Thud(g1, 7, 2.3f, 0.5f);
             g1.Anim = new PoseClip()
                 .K(0, ready)
-                .K(3, S(75f, 0.75f, 135f, lean: -6f, bodyY: -0.02f, ffx: 0.22f))
-                .K(5, S(10f, 1f, 15f, lean: 16f, bodyY: -0.1f, ffx: 0.42f, bodyX: 0.05f), Out)
-                .K(7, g1End, Out)
-                .K(11, g1End)
-                .K(18, ready);
+                .K(2, S(70f, 0.6f, 120f, lean: -6f, bodyY: -0.08f, ffx: 0.26f, fbx: -0.32f, tw: -0.6f))
+                .K(3, S(95f, 0.55f, 160f, lean: -12f, bodyY: -0.08f, ffx: 0.24f, fbx: -0.34f, tw: -1.1f)) // 肘を上げて肩を引き切る
+                .K(4, S(60f, 0.85f, 125f, lean: 2f, bodyY: -0.1f, ffx: 0.36f, fbx: -0.34f, tw: -0.3f), Out) // 腕が先に振り下ろされ、剣は後ろに残る
+                .K(5, S(10f, 1f, 15f, lean: 18f, bodyY: -0.12f, ffx: 0.46f, bodyX: 0.06f, tw: 0.9f), Out)  // 肩を前へ出して剣が追いつく
+                .K(7, g1End, Out)                                                                  // 剣の重さに引かれて前に沈む
+                .K(13, g1End)
+                .K(18, S(-20f, 0.8f, 18f, lean: -6f, bodyY: -0.12f, ffx: 0.42f, fbx: -0.3f), Ease.Smooth) // 体を反らして持ち上げる
+                .K(24, ready);
 
-            var g2 = new MockMove { Name = "中・逆袈裟", Total = 18, ComboFrom = 7, ComboTo = 18, DashCancelFrom = 8, SkillCancelFrom = 7, JumpCancelFrom = 9, SlashColor = midCol };
+            var g2 = new MockMove { Name = "中・逆袈裟", Total = 24, ComboFrom = 7, ComboTo = 24, DashCancelFrom = 8, SkillCancelFrom = 7, JumpCancelFrom = 9, SlashColor = midCol };
             g2.Hits.Add(H(5, 7, 1.3f, 1.3f, 2.6f, 2.2f, 7, 2.5f, 0f, 20, 5, 0.06f, 0, 40f));
             g2.Impulses.Add(I(1, 5, vx: 4f));
-            var g2End = S(60f, 0.95f, 75f, lean: -4f, bodyY: 0f, ffx: 0.38f);
+            var g2End = S(68f, 0.95f, 88f, lean: -14f, bodyY: -0.02f, ffx: 0.36f, fbx: -0.36f, tw: 1f);
             g2.Anim = new PoseClip()
                 .K(0, g1End)
-                .K(3, S(-100f, 0.8f, -155f, lean: 18f, bodyY: -0.14f, ffx: 0.4f))
-                .K(5, S(-20f, 1f, 0f, lean: 10f, bodyY: -0.08f, ffx: 0.42f), Out)
-                .K(7, g2End, Out)
-                .K(11, g2End)
-                .K(18, ready);
+                .K(3, S(-108f, 0.7f, -165f, lean: 24f, bodyY: -0.2f, ffx: 0.44f, tw: -1.1f))     // 剣を後ろ下へ引き、肩を引き切る
+                .K(4, S(-70f, 0.9f, -135f, lean: 18f, bodyY: -0.16f, ffx: 0.44f, tw: -0.3f), Out) // 腕が先に前へ、剣先は地面を擦って遅れる
+                .K(5, S(-20f, 1f, 0f, lean: 10f, bodyY: -0.1f, ffx: 0.44f, tw: 0.8f), Out)
+                .K(7, g2End, Out)                                                                   // 勢いで上体が後ろへ流れる
+                .K(12, g2End)
+                .K(17, S(-5f, 0.85f, 35f, lean: 12f, bodyY: -0.2f, ffx: 0.44f), Ease.In)             // 落ちてくる剣を膝で受ける
+                .K(24, ready);
 
             // 旋回：前で一度振り、背中側を回ってもう一度前で振る（2Dなので回る瞬間は左右反転で見せる）
-            var g3 = new MockMove { Name = "中・旋回斬り", Total = 26, ComboFrom = 13, ComboTo = 26, DashCancelFrom = 13, SkillCancelFrom = 12, JumpCancelFrom = 13, SlashColor = midCol };
+            var g3 = new MockMove { Name = "中・旋回斬り", Total = 32, ComboFrom = 13, ComboTo = 32, DashCancelFrom = 13, SkillCancelFrom = 12, JumpCancelFrom = 13, SlashColor = midCol };
             g3.Hits.Add(H(5, 6, 1.5f, 1.0f, 2.6f, 1.4f, 5, 1.5f, 0f, 22, 4, 0.05f, 0, 0f));
             g3.Hits.Add(H(8, 12, 0f, 1.0f, 5.0f, 1.4f, 6, 3f, 0f, 24, 5, 0.08f, 1, 0f));
             g3.Impulses.Add(I(1, 10, vx: 3f));
-            var g3End = S(0f, 1f, -5f, lean: 14f, bodyY: -0.1f, ffx: 0.42f);
+            g3.Impulses.Add(I(12, 14, vx: 4f));
+            g3.Impulses.Add(I(15, 32, vx: 0f));
+            var g3End = S(0f, 1f, -5f, lean: 14f, bodyY: -0.1f, ffx: 0.42f, tw: 1f);
             g3.Anim = new PoseClip()
                 .K(0, g2End)
-                .K(3, S(170f, 0.7f, 178f, lean: -8f, bodyY: -0.04f))
-                .K(5, S(0f, 1f, 0f, lean: 14f, bodyY: -0.1f, ffx: 0.4f), Out)
+                .K(3, S(170f, 0.7f, 178f, lean: -8f, bodyY: -0.04f, tw: -1.1f))
+                .K(4, S(110f, 0.85f, 150f, lean: 2f, bodyY: -0.08f, tw: -0.4f), Out)
+                .K(5, S(0f, 1f, 0f, lean: 14f, bodyY: -0.1f, ffx: 0.4f, tw: 1f), Out)
                 .K(7, S(150f, 0.8f, 160f, lean: 0f, bodyY: -0.08f, flip: 1f))
                 .K(9, S(0f, 1f, 5f, lean: 10f, bodyY: -0.1f, flip: 1f), Out)
                 .K(10, S(170f, 0.8f, 175f, lean: 0f, bodyY: -0.08f))
                 .K(12, g3End, Out)
-                .K(16, g3End)
-                .K(26, ready);
+                .K(15, S(-45f, 0.95f, -55f, lean: 28f, bodyY: -0.2f, ffx: 0.54f, bodyX: 0.12f), Out)  // 遠心力で前に流れる
+                .K(21, S(-45f, 0.95f, -55f, lean: 28f, bodyY: -0.2f, ffx: 0.54f, bodyX: 0.12f))
+                .K(32, ready);
 
-            var g4 = new MockMove { Name = "中・薙ぎ払い（締め）", Total = 32, ComboFrom = 11, ComboTo = 22, DashCancelFrom = 14, SkillCancelFrom = 11, SlashColor = midCol, SlashWidth = 1.3f };
+            var g4 = new MockMove { Name = "中・薙ぎ払い（締め）", Total = 38, ComboFrom = 11, ComboTo = 22, DashCancelFrom = 14, SkillCancelFrom = 11, SlashColor = midCol, SlashWidth = 1.3f };
             g4.Hits.Add(H(9, 11, 1.5f, 1.0f, 2.8f, 1.8f, 12, 9f, 4f, 40, 10, 0.25f, 0, -15f));
+            Fx(g4, 9, p => MockHolo.Fan(p.Pos + new Vector2(0f, 0.9f), p.Facing, 4.6f, 8, -15f, 35f));
+            Thud(g4, 13, -1.2f, 0.6f);
             g4.Impulses.Add(I(1, 8, vx: 0f));
             g4.Impulses.Add(I(9, 10, vx: 9f));
-            g4.Impulses.Add(I(11, 32, vx: 0f));
-            var g4End = S(-95f, 0.85f, -150f, lean: 26f, bodyY: -0.18f, ffx: 0.5f, bodyX: 0.1f);
+            g4.Impulses.Add(I(11, 13, vx: 3f));   // 剣に引っぱられて少し滑る
+            g4.Impulses.Add(I(14, 38, vx: 0f));
+            var g4End = S(-95f, 0.85f, -150f, lean: 26f, bodyY: -0.18f, ffx: 0.5f, bodyX: 0.1f, tw: 1.2f);
             g4.Anim = new PoseClip()
                 .K(0, ready)
                 .K(4, S(150f, 0.8f, 165f, lean: -12f, bodyY: -0.02f, ffx: 0.2f))
-                .K(8, S(155f, 0.8f, 172f, lean: -14f, bodyY: 0f, ffx: 0.2f))
-                .K(10, S(-5f, 1f, -10f, lean: 24f, bodyY: -0.16f, ffx: 0.5f, bodyX: 0.1f), Out)
+                .K(8, S(155f, 0.75f, 175f, lean: -14f, bodyY: 0f, ffx: 0.2f, tw: -1.2f))
+                .K(9, S(95f, 0.9f, 150f, lean: 4f, bodyY: -0.08f, ffx: 0.36f, tw: -0.3f), Out)
+                .K(10, S(-5f, 1f, -10f, lean: 24f, bodyY: -0.16f, ffx: 0.5f, bodyX: 0.1f, tw: 1f), Out)
                 .K(13, g4End, Out)
                 .K(22, g4End)
-                .K(32, ready);
+                .K(29, S(-40f, 0.9f, -15f, lean: -8f, bodyY: -0.1f, ffx: 0.4f, fbx: -0.34f))          // 体を起こして剣を引き上げる
+                .K(38, ready);
 
-            var launcher = new MockMove { Name = "中・打ち上げ", Total = 26, GravityScale = 0.8f, ComboFrom = 10, ComboTo = 26, DashCancelFrom = 10, JumpCancelFrom = 8, SkillCancelFrom = 10, LandCheckFrom = 8, SlashColor = midCol };
+            var launcher = new MockMove { Name = "中・打ち上げ", Total = 36, ComboFrom = 10, ComboTo = 36, DashCancelFrom = 12, JumpCancelFrom = 10, SkillCancelFrom = 10, SlashColor = midCol };
             launcher.Hits.Add(H(5, 8, 1.0f, 1.6f, 1.8f, 2.8f, 8, 1.5f, 18f, 30, 6, 0.1f, 0, 75f));
-            launcher.Impulses.Add(I(1, 4, vx: 0f));
-            launcher.Impulses.Add(I(5, 5, vx: 1f, vy: 17f));
+            Fx(launcher, 5, p => MockHolo.Fan(Ahead(p, 0.6f), p.Facing, 5.5f, 8, 60f, 100f));
+            // 剣を斜め前に突き立て、柄に体重を預ける（刃の半分が地面から出ている）
+            var stuck = S(5f, 1f, -62f, lean: 26f, bodyY: -0.2f, ffx: 0.5f, fbx: -0.34f, bodyX: 0.08f);
+            Fx(launcher, 14, p => { MockHolo.SpikeAt(Ahead(p, 1.9f), 2.2f, 2.0f, p.Facing, 0f); MockHolo.Fan(Ahead(p, 1.9f), p.Facing, 4.5f, 7, 40f, 140f); });
+            Thud(launcher, 14, 1.9f, 1.2f);
+            launcher.Impulses.Add(I(1, 4, vx: 1.5f));
+            launcher.Impulses.Add(I(5, 36, vx: 0f));
             launcher.Anim = new PoseClip()
                 .K(0, ready)
-                .K(4, S(-60f, 0.9f, -40f, lean: 22f, bodyY: -0.2f, ffx: 0.42f))
-                .K(7, S(85f, 1f, 95f, lean: -6f, bodyY: 0.05f, ffx: 0.2f, ffy: 0.25f, fby: 0.15f), Out)
-                .K(10, S(95f, 0.95f, 100f, lean: -8f, bodyY: 0.05f, ffx: 0.2f, ffy: 0.3f, fby: 0.2f))
-                .K(26, A(90f, 0.9f, 100f, lean: -4f));
+                .K(4, S(-62f, 0.9f, -45f, lean: 26f, bodyY: -0.24f, ffx: 0.46f))                    // 低く沈んで剣先を引きずる
+                .K(7, S(85f, 1f, 95f, lean: -10f, bodyY: 0.02f, ffx: 0.24f, fbx: -0.3f), Out)        // 全身で振り上げる
+                .K(10, S(98f, 0.95f, 105f, lean: -14f, bodyY: 0.03f, ffx: 0.22f, fbx: -0.32f))       // 頂点で一瞬止まる
+                .K(14, stuck, Ease.In)                                                                // 重さに任せて地面に突き立てる
+                .K(26, stuck)
+                .K(36, ready);
 
             MockMove Air(string name, int total, int comboFrom) => new MockMove
             {
@@ -213,6 +312,7 @@ namespace DeadOrDie.Mock
             iceLand.Hits.Add(H(1, 3, 0f, 0.5f, 3.6f, 1.0f, 8, 4f, 9f, 30, 7, 0.2f, 0, 0f));
             iceLand.Impulses.Add(I(1, 18, vx: 0f));
             Fx(iceLand, 1, p => MockVfx.IceBurst(p.Pos, 1, 0.7f, 0.9f));
+            Thud(iceLand, 1, 0.3f, 0.8f);
             iceLand.Anim = new PoseClip()
                 .K(0, S(-80f, 0.9f, -92f, lean: 20f, bodyY: -0.25f, ffx: 0.35f, fbx: -0.3f))
                 .K(6, S(-80f, 0.9f, -92f, lean: 20f, bodyY: -0.25f, ffx: 0.35f, fbx: -0.3f))
@@ -228,33 +328,39 @@ namespace DeadOrDie.Mock
             // =========================================================
             // 強：氷の大剣の本領。溜めて振り下ろすと氷柱が走る
             // =========================================================
-            var h1 = new MockMove { Name = "強・大上段", Total = 42, ChargeUntil = 13, ComboFrom = 26, ComboTo = 42, DashCancelFrom = 26, SkillCancelFrom = 22, JumpCancelFrom = 26, SlashColor = heavyCol, SlashWidth = 2.4f };
+            var h1 = new MockMove { Name = "強・大上段", Total = 50, ChargeUntil = 13, ComboFrom = 26, ComboTo = 42, DashCancelFrom = 26, SkillCancelFrom = 22, JumpCancelFrom = 26, SlashColor = heavyCol, SlashWidth = 2.4f };
             h1.Impulses.Add(I(1, 4, vx: -2f));
             h1.Impulses.Add(I(5, 13, vx: 0f));
             h1.Impulses.Add(I(14, 15, vx: 10f));
-            h1.Impulses.Add(I(16, 42, vx: 0f));
+            h1.Impulses.Add(I(16, 50, vx: 0f));
             h1.Hits.Add(H(15, 17, 1.5f, 1.1f, 2.8f, 2.4f, 22, 5f, 3f, 45, 13, 0.35f, 0, -60f, zoom: 0.6f));
+            Fx(h1, 15, p => MockHolo.Fan(p.Pos + new Vector2(-0.4f * p.Facing, 0.2f), p.Facing, 8f, 11, 35f, 155f)); // 背中に氷の翼
             h1.Hits.Add(H(18, 24, 3.0f, 0.6f, 3.2f, 1.3f, 8, 2f, 12f, 40, 5, 0.1f, 1, 90f));     // 走る氷柱
+            Thud(h1, 17, 2.6f, 1.4f);
             Fx(h1, 16, p => MockVfx.IceSpikes(Ahead(p, 1.6f), p.Facing, 5, 0.6f, 1.3f, 0.035f));
-            var h1End = S(-35f, 1f, -28f, lean: 34f, bodyY: -0.24f, ffx: 0.55f, bodyX: 0.14f);
+            var h1End = S(-35f, 1f, -28f, lean: 34f, bodyY: -0.24f, ffx: 0.55f, bodyX: 0.14f, tw: 1.2f);
             h1.Anim = new PoseClip()
                 .K(0, ready)
                 .K(6, S(100f, 0.95f, 105f, lean: -8f, bodyY: 0.02f, ffx: 0.26f))
-                .K(13, S(115f, 0.9f, 125f, lean: -14f, bodyY: 0.03f, ffx: 0.26f))
-                .K(15, S(15f, 1f, 15f, lean: 22f, bodyY: -0.14f, ffx: 0.5f, bodyX: 0.1f), Out)
+                .K(13, S(118f, 0.8f, 140f, lean: -18f, bodyY: 0.0f, ffx: 0.24f, fbx: -0.34f, tw: -1.2f)) // 弓なりに反って溜める
+                .K(14, S(80f, 0.95f, 125f, lean: 2f, bodyY: -0.06f, ffx: 0.4f, fbx: -0.34f, tw: -0.2f), Out)
+                .K(15, S(15f, 1f, 15f, lean: 22f, bodyY: -0.14f, ffx: 0.5f, bodyX: 0.1f, tw: 1f), Out)
                 .K(17, h1End, Out)
-                .K(28, h1End)
-                .K(42, ready);
+                .K(30, h1End)
+                .K(40, S(-10f, 0.85f, 30f, lean: -8f, bodyY: -0.14f, ffx: 0.46f, fbx: -0.3f))        // 腰を入れて引き抜く
+                .K(50, ready);
 
             // 氷華旋風：低く溜めて前で一閃、背中を回して二閃目で周囲に氷柱を咲かせる
-            var h2 = new MockMove { Name = "強・氷華旋風（締め）", Total = 52, ChargeUntil = 12, DashCancelFrom = 32, SkillCancelFrom = 30, SlashColor = heavyCol, SlashWidth = 2.6f };
+            var h2 = new MockMove { Name = "強・氷華旋風（締め）", Total = 58, ChargeUntil = 12, DashCancelFrom = 32, SkillCancelFrom = 30, SlashColor = heavyCol, SlashWidth = 2.6f };
             h2.Impulses.Add(I(1, 12, vx: 0f));
             h2.Impulses.Add(I(13, 14, vx: 8f));
-            h2.Impulses.Add(I(15, 52, vx: 0f));
+            h2.Impulses.Add(I(15, 58, vx: 0f));
             h2.Hits.Add(H(13, 15, 1.4f, 1.0f, 2.8f, 1.6f, 14, 2f, 4f, 45, 10, 0.25f, 0, 0f, zoom: 0.4f));
             h2.Hits.Add(H(19, 22, 0f, 1.2f, 6.0f, 2.6f, 24, 6f, 15f, 55, 16, 0.5f, 1, 0f, zoom: 0.9f));
+            Fx(h2, 19, p => MockHolo.Fan(p.Pos + new Vector2(0f, 0.3f), p.Facing, 8.5f, 15, 0f, 180f));
             Fx(h2, 20, p => MockVfx.IceBurst(p.Pos, 3, 0.75f, 1.8f));
-            var h2End = S(70f, 1f, 85f, lean: -6f, bodyY: 0f);
+            var h2End = S(70f, 1f, 85f, lean: -12f, bodyY: -0.02f, fbx: -0.34f);
+            Thud(h2, 44, 2.0f, 0.7f);
             h2.Anim = new PoseClip()
                 .K(0, h1End)
                 .K(6, S(-150f, 0.8f, -170f, lean: 26f, bodyY: -0.22f, ffx: 0.45f))
@@ -265,15 +371,17 @@ namespace DeadOrDie.Mock
                 .K(19, S(170f, 0.8f, 175f, lean: 0f))
                 .K(21, S(10f, 1f, 20f, lean: 16f, bodyY: -0.1f, ffx: 0.45f), Out)
                 .K(24, h2End, Out)
-                .K(38, h2End)
-                .K(52, ready);
+                .K(36, h2End)
+                .K(44, S(-30f, 0.9f, -40f, lean: 26f, bodyY: -0.24f, ffx: 0.5f), Ease.In)             // 剣の重みで前に落ちる
+                .K(58, ready);
 
             // 下＋強：足元から氷柱を突き上げて相手ごと昇り、頂点から剣ごと落ちる一連の動作
             var hRise = new MockMove { Name = "下強・氷柱昇り", Total = 34, GravityScale = 0.8f, ChargeUntil = 9, SlashColor = heavyCol, SlashWidth = 2.2f };
             hRise.Impulses.Add(I(1, 9, vx: 0f));
             hRise.Impulses.Add(I(10, 10, vx: 1f, vy: 18f));
             hRise.Hits.Add(H(10, 13, 0.9f, 1.6f, 1.8f, 3.2f, 18, 1f, 18f, 40, 10, 0.3f, 0, 80f, zoom: 0.5f));
-            Fx(hRise, 10, p => { MockIceSpike.Spawn(Ahead(p, 0.9f), 3.0f, 1.0f, p.Facing, 0f); MockVfx.IceShards(Ahead(p, 0.9f), 8); });
+            Fx(hRise, 10, p => MockHolo.Fan(Ahead(p, 0.9f), p.Facing, 8f, 7, 72f, 108f));
+            Fx(hRise, 10, p => { MockHolo.SpikeAt(Ahead(p, 0.9f), 3.0f, 2.2f, p.Facing, 0f); MockVfx.IceShards(Ahead(p, 0.9f), 8); });
             hRise.Anim = new PoseClip()
                 .K(0, ready)
                 .K(5, S(-55f, 0.9f, -35f, lean: 24f, bodyY: -0.24f, ffx: 0.4f))
@@ -285,7 +393,9 @@ namespace DeadOrDie.Mock
             var heavyShock = new MockMove { Name = "兜割り・氷砕", Total = 28, DashCancelFrom = 16, SkillCancelFrom = 14, SlashColor = heavyCol, SlashWidth = 2.6f };
             heavyShock.Impulses.Add(I(1, 28, vx: 0f));
             heavyShock.Hits.Add(H(1, 3, 0f, 0.6f, 5.0f, 1.4f, 18, 5f, 12f, 40, 12, 0.45f, 0, 0f, zoom: 0.7f));
+            Fx(heavyShock, 1, p => MockHolo.Fan(p.Pos, p.Facing, 7f, 12, 5f, 175f));
             Fx(heavyShock, 1, p => MockVfx.IceBurst(p.Pos, 3, 0.65f, 1.5f));
+            Thud(heavyShock, 1, 1.0f, 1.5f);
             var shockPose = S(-40f, 1f, -25f, lean: 34f, bodyY: -0.28f, ffx: 0.5f, fbx: -0.32f);
             heavyShock.Anim = new PoseClip().K(0, shockPose).K(16, shockPose).K(28, ready);
 
@@ -305,6 +415,7 @@ namespace DeadOrDie.Mock
             aH.Impulses.Add(I(1, 8, vx: 0f, vy: 0f));
             aH.Impulses.Add(I(9, 10, vx: 6f));
             aH.Hits.Add(H(9, 11, 1.4f, 1.0f, 2.8f, 2.6f, 20, 8f, -8f, 40, 13, 0.35f, 0, -30f, zoom: 0.6f));
+            Fx(aH, 9, p => MockHolo.Fan(p.Pos + new Vector2(-0.3f * p.Facing, 1.0f), p.Facing, 6.5f, 8, -55f, 35f));
             aH.Anim = new PoseClip()
                 .K(0, A(60f, 0.85f, 100f))
                 .K(8, A(110f, 0.9f, 128f, lean: -12f))
@@ -316,8 +427,13 @@ namespace DeadOrDie.Mock
             var skill = new MockMove { Name = "氷結陣", Total = 44, GravityScale = 0f, ChargeUntil = 10, DashCancelFrom = 26, SlashColor = heavyCol, SlashWidth = 2.6f };
             skill.Impulses.Add(I(1, 44, vx: 0f, vy: 0f));
             skill.Hits.Add(H(12, 14, 0f, 1.0f, 7.0f, 2.4f, 22, 4f, 15f, 50, 14, 0.45f, 0, 0f, zoom: 0.6f));
+            Fx(skill, 12, p =>
+            {
+                MockHolo.Fan(p.Pos + new Vector2(0f, 0.2f), p.Facing, 9.5f, 18, 0f, 180f, 0.01f, 0.85f);
+                MockHolo.Fan(p.Pos + new Vector2(0f, 0.2f), -p.Facing, 6.5f, 10, 20f, 160f, 0.02f, 0.75f);
+            });
             Fx(skill, 12, p => MockVfx.IceBurst(p.Pos, 5, 0.65f, 2.0f));
-            var planted = S(-75f, 0.95f, -90f, lean: 22f, bodyY: -0.3f, ffx: 0.42f, fbx: -0.36f);
+            Thud(skill, 12, 0.5f, 1.5f);
             skill.Anim = new PoseClip()
                 .K(0, ready)
                 .K(8, S(80f, 0.85f, -88f, lean: -4f, bodyY: 0.06f, ffx: 0.15f, ffy: 0.1f))
@@ -373,10 +489,9 @@ namespace DeadOrDie.Mock
             set.Link(g2, M, g3);
             set.Link(g3, M, g4);
             foreach (var g in new[] { g1, g2, g3 }) set.Link(g, M, AttackDir.Up, launcher);
-            set.Link(launcher, M, a1);
             set.Link(a1, M, a2);
             set.Link(a2, M, a3);
-            foreach (var a in new[] { a1, a2, a3, launcher }) set.Link(a, M, AttackDir.Down, plunge);
+            foreach (var a in new[] { a1, a2, a3 }) set.Link(a, M, AttackDir.Down, plunge);
 
             foreach (var g in new[] { g1, g2, g3, g4 })
             {
@@ -393,6 +508,15 @@ namespace DeadOrDie.Mock
             set.Link(h1, Hv, h2);
             set.Link(h1, Hv, AttackDir.Down, hRise);
 
+            // ---- フレームデータ（発生＝攻撃まで / 硬直＝攻撃から終了まで） ----
+            foreach (var m in new[] { l1, l2, al1, al2 }) Retime(m, 5, 3);               // 弱
+            foreach (var m in new[] { g1, g2, a1, a2 }) Retime(m, 6, 5);                 // 中
+            foreach (var m in new[] { g3, g4, launcher, a3 }) Retime(m, 7, 6);           // 中（締め・派生）
+            Retime(h1, 8, 7);                                                            // 強
+            Retime(aH, 8, 7);
+            Retime(h2, 9, 8);                                                            // 強（締め）
+
+            GrowReach(set);
             return set;
         }
     }

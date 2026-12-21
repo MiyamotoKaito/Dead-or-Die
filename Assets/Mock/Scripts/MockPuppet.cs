@@ -20,6 +20,7 @@ namespace DeadOrDie.Mock
         public float Sword;          // 剣の向き（0=前, 90=上, -90=下）。回転技では360度を超えてよい
         public float TwoHand;        // 1で両手持ち、0で後ろの腕を下ろす
         public float Flip;           // 0.5以上で見た目だけ左右反転（回転斬りで背中側を振る表現）
+        public float Twist;          // 上体のひねり。-1=肩を後ろへ引く（肩甲骨を寄せて振りかぶる）, +1=肩を前へ突き出す（振り抜き）
 
         public static Pose Lerp(Pose a, Pose b, float t) => new Pose
         {
@@ -34,6 +35,7 @@ namespace DeadOrDie.Mock
             Sword = Mathf.LerpUnclamped(a.Sword, b.Sword, t),
             TwoHand = Mathf.Clamp01(Mathf.LerpUnclamped(a.TwoHand, b.TwoHand, t)),
             Flip = t < 0.5f ? a.Flip : b.Flip,
+            Twist = Mathf.LerpUnclamped(a.Twist, b.Twist, t),
         };
 
         /// <summary>角度を target の近く（±180度以内）に揃える。技をまたいで補間するとき遠回りしないように。</summary>
@@ -54,6 +56,12 @@ namespace DeadOrDie.Mock
         readonly List<Ease> eases = new List<Ease>();
 
         /// <summary>frame にこの姿勢になる。ease は直前のキーからここまでの動き方。</summary>
+        /// <summary>キーのフレームを付け替える（技の発生・硬直を調整するとき用）。</summary>
+        public void Remap(System.Func<float, float> f)
+        {
+            for (int i = 0; i < frames.Count; i++) frames[i] = f(frames[i]);
+        }
+
         public PoseClip K(float frame, Pose pose, Ease ease = Ease.Smooth)
         {
             frames.Add(frame);
@@ -109,6 +117,11 @@ namespace DeadOrDie.Mock
         readonly List<SpriteRenderer> parts = new List<SpriteRenderer>();
         int baseOrder;
 
+        // 一枚絵モード（AI生成のポーズ絵）。null ならパーツで描く
+        MockFrameSet frames;
+        SpriteRenderer frame;
+        public bool UsingFrames => frames != null;
+
         Pose shown, blendFrom;
         float blendT = 1f, blendDur = 0.04f;
         object source;
@@ -152,6 +165,35 @@ namespace DeadOrDie.Mock
             foreF = Part("ForeArmF", MockArt.ForeArm, 16, false);
             handF = Part("HandF", MockArt.Hand, 17, false);
             glow.color = Color.clear;
+        }
+
+        /// <summary>ポーズごとの一枚絵で描く。null を渡すとパーツ描画に戻す。</summary>
+        public void UseFrames(MockFrameSet set)
+        {
+            frames = set;
+            if (frame == null) frame = MockSprites.Create("Frame", root, null, Color.white, baseOrder + 11);
+            frame.enabled = set != null;
+            foreach (var sr in parts)
+                if (sr != glow) sr.enabled = set == null;
+        }
+
+        static bool Swinging(MockPlayer p)
+        {
+            var m = p.CurrentMove;
+            if (m == null) return false;
+            foreach (var h in m.Hits)
+                if (h.Group == 0 && p.MoveFrame >= h.Start - 3 && p.MoveFrame <= h.End + 2) return true;
+            return false;
+        }
+
+        Sprite PickFrame(MockPlayer p)
+        {
+            var m = p.CurrentMove;
+            if (m != null && m.Anim != null) return frames.ForMove(m.Name, p.MoveFrame);
+            if (p.IsDashing) return frames.Loco("Dash");
+            if (!p.Grounded) return frames.Loco(p.Vel.y > 0f ? "JumpUp" : "Fall");
+            if (Mathf.Abs(p.Vel.x) < 0.3f) return frames.Loco("Idle");
+            return frames.Run(runPhase);
         }
 
         SpriteRenderer Part(string name, Sprite s, int order, bool back)
@@ -215,12 +257,31 @@ namespace DeadOrDie.Mock
             root.localScale = new Vector3(face * vs.x, vs.y, 1f);
             Apply(Solve(shown));
 
+            if (frames != null)
+            {
+                var sp = PickFrame(p);
+                if (sp != null && sp != frame.sprite)
+                {
+                    // 振りの途中で絵が切り替わる瞬間は、前の絵を残像にしてつなぐ（コマの間の速さを見せる）
+                    if (frame.sprite != null && Swinging(p))
+                        MockVfx.Ghost(frame.sprite, frame.transform.position, Quaternion.identity,
+                            new Vector3(Mathf.Abs(root.localScale.x) * p.Facing, root.localScale.y, 1f),
+                            new Color(0.55f, 0.85f, 1f, 0.45f), 0.12f, baseOrder + 10);
+                    frame.sprite = sp;
+                }
+                // 絵には向きの反転が描き込み済みなので、体の向きだけで左右を決める
+                frame.transform.localPosition = Vector3.zero;
+                frame.transform.localRotation = Quaternion.identity;
+                frame.transform.localScale = new Vector3(Mathf.Sign(root.localScale.x) * p.Facing, 1f, 1f);
+            }
+
             // 溜め中は剣が冷たく光る
             bool charging = p.CurrentMove != null && p.MoveFrame <= p.CurrentMove.ChargeUntil;
             glowAlpha = Mathf.MoveTowards(glowAlpha, charging ? 1f : 0f, dt * (charging ? 10f : 4f));
             float pulse = 0.6f + 0.4f * Mathf.Sin(Time.time * 32f);
             glow.color = new Color(0.55f, 0.92f, 1f, 0.6f * glowAlpha * pulse);
             sword.color = Color.Lerp(Color.white, new Color(0.75f, 1f, 1f), glowAlpha * pulse);
+            if (frame != null) frame.color = Color.Lerp(Color.white, new Color(0.85f, 1f, 1f), glowAlpha * pulse * 0.5f);
         }
 
         static void Spring(ref float x, ref float v, float target, float dt, float w)
@@ -243,8 +304,12 @@ namespace DeadOrDie.Mock
             r.Hip = new Vector2(p.BodyX, HipH + p.BodyY);
             r.Neck = r.Hip + up * 0.50f;
             var shoulder = r.Hip + up * 0.43f;
-            r.SF = shoulder + right * 0.03f;
-            r.SB = shoulder - right * 0.04f;
+            // ひねり：前の肩は前後に大きく、後ろの肩は逆へ動く（横から見た肩幅の変化で胴の回転を見せる）。
+            // 腕を頭より上に上げると肩もすくむように上がる
+            float tw = Mathf.Clamp(p.Twist, -1.2f, 1.2f);
+            float lift = Mathf.Max(0f, Mathf.Sin(p.HandAng * Mathf.Deg2Rad)) * 0.05f;
+            r.SF = shoulder + right * (0.03f + 0.10f * tw) + up * (lift - 0.015f * Mathf.Abs(tw));
+            r.SB = shoulder - right * (0.04f + 0.06f * tw) + up * (0.01f * tw);
             r.HipF = r.Hip + new Vector2(0.03f, 0f);
             r.HipB = r.Hip - new Vector2(0.03f, 0f);
 
@@ -255,7 +320,7 @@ namespace DeadOrDie.Mock
 
             r.G = r.SF + Dir(p.HandAng) * (ArmLen * Mathf.Clamp(p.HandReach, 0.2f, 1f));
             r.ElbowF = TwoBone(r.SF, r.G, Upper, Fore, -1f);         // 肘は下・外側に逃がす
-            var grip = r.G - Dir(p.Sword) * 0.14f;                    // 両手持ちは柄の少し下を握る
+            var grip = r.G - Dir(p.Sword) * 0.20f;                    // 両手持ちは柄の少し下を握る
             var hang = r.SB + Dir(-97f) * 0.54f;
             r.GB = Reach(r.SB, Vector2.Lerp(hang, grip, p.TwoHand), ArmLen);
             r.ElbowB = TwoBone(r.SB, r.GB, Upper, Fore, -1f);
@@ -300,8 +365,8 @@ namespace DeadOrDie.Mock
             Place(handB, r.GB, 0f);
 
             Place(sword, r.G, r.Sword);
-            Place(glow, r.G + Dir(r.Sword) * 0.95f, r.Sword);
-            glow.transform.localScale = new Vector3(2.4f, 0.6f, 1f);
+            Place(glow, r.G + Dir(r.Sword) * 1.45f, r.Sword);
+            glow.transform.localScale = new Vector3(3.6f, 1.1f, 1f);
         }
 
         static float ToeAngle(Vector2 ankle) => Mathf.Clamp((ankle.y - 0.08f) * -90f, -45f, 0f); // 浮いた足はつま先が下がる
@@ -377,12 +442,15 @@ namespace DeadOrDie.Mock
             int face = s.x < 0f ? -1 : 1;
             foreach (var sr in parts)
             {
-                if (sr == glow) continue;
+                if (sr == glow || !sr.enabled) continue;
                 float z = sr.transform.localEulerAngles.z;
                 var ls = sr.transform.localScale;
                 MockVfx.Ghost(sr.sprite, sr.transform.position, Quaternion.Euler(0f, 0f, face > 0 ? z : -z),
                     new Vector3(s.x * ls.x, s.y * ls.y, 1f), color, life, order + sr.sortingOrder - baseOrder);
             }
+            if (frames != null && frame.sprite != null)
+                MockVfx.Ghost(frame.sprite, frame.transform.position, Quaternion.identity,
+                    new Vector3(s.x * frame.transform.localScale.x, s.y, 1f), color, life, order + 11);
         }
     }
 }

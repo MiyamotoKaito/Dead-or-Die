@@ -28,6 +28,8 @@ namespace DeadOrDie.Mock
 
         /// <summary>パーツで描くキャラの見た目（null なら箱で描く）。</summary>
         public MockPuppet Puppet { get; private set; }
+        /// <summary>技の演出から画面揺れなどを呼ぶための参照。</summary>
+        public MockWorld Stage => World;
         public MockCharacter Character { get; private set; }
         public Color SparkColor => Character != null ? Character.SparkColor : new Color(1f, 0.95f, 0.7f);
         public bool IsDashing => state == State.Dash;
@@ -53,6 +55,7 @@ namespace DeadOrDie.Mock
                 Destroy(Puppet.gameObject);
                 Puppet = null;
             }
+            if (Puppet != null) Puppet.UseFrames(c.Frames);
             Body.enabled = Puppet == null;
             blade.enabled = Puppet == null;
             EnterNeutral();

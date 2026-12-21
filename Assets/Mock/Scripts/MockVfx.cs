@@ -69,6 +69,38 @@ namespace DeadOrDie.Mock
         public static void Ghost(Sprite sprite, Vector2 pos, Quaternion rot, Vector3 scale, Color color, float life, int order) =>
             Spawn(sprite, pos, rot, scale, scale, color, life, order);
 
+        /// <summary>
+        /// 大剣が地面を叩いた衝撃。土ぼこりが左右に吹き、火花が跳ね、画面が揺れる。power は 0.5〜1.5 くらい。
+        /// </summary>
+        public static void GroundImpact(MockWorld world, Vector2 pos, float power)
+        {
+            var dust = new Color(0.72f, 0.74f, 0.8f, 0.55f);
+            int n = Mathf.RoundToInt(10 * power);
+            for (int i = 0; i < n; i++)
+            {
+                int side = i % 2 == 0 ? 1 : -1;
+                float s = Random.Range(0.18f, 0.42f) * power;
+                var v = Spawn(MockArt.Glow, pos + new Vector2(side * Random.Range(0f, 0.3f), 0.05f), Quaternion.identity,
+                    new Vector3(s, s * 0.7f, 1f), new Vector3(s * 2.4f, s * 1.6f, 1f), dust, Random.Range(0.35f, 0.6f), 28);
+                v.velocity = new Vector2(side * Random.Range(3f, 7f) * power, Random.Range(0.3f, 1.6f));
+                v.gravity = -1f; // ほこりはゆっくり舞い上がる
+            }
+            for (int i = 0; i < Mathf.RoundToInt(6 * power); i++)
+            {
+                float a = Random.Range(25f, 155f);
+                var v = Spawn(pos, new Vector3(0.35f, 0.05f, 1f), new Vector3(0.05f, 0.02f, 1f), a, new Color(1f, 0.9f, 0.6f), Random.Range(0.15f, 0.3f), 32);
+                v.velocity = Quaternion.Euler(0f, 0f, a) * Vector2.right * Random.Range(5f, 10f);
+                v.gravity = 30f;
+            }
+            // 地面を這う衝撃の線
+            Spawn(pos + new Vector2(0f, 0.04f), new Vector3(0.4f, 0.12f, 1f), new Vector3(5f * power, 0.02f, 1f), 0f, new Color(1f, 1f, 1f, 0.8f), 0.2f, 33);
+            if (world != null)
+            {
+                world.Shake(0.12f * power);
+                world.ZoomPunch(0.15f * power);
+            }
+        }
+
         /// <summary>氷のかけら。重力で落ちながら回って消える。</summary>
         public static void IceShards(Vector2 pos, int count, float speed = 7f)
         {
@@ -91,14 +123,15 @@ namespace DeadOrDie.Mock
             for (int i = 0; i < count; i++)
             {
                 float h = height * Mathf.Lerp(0.75f, 1.15f, count <= 1 ? 1f : i / (float)(count - 1));
-                MockIceSpike.Spawn(start + new Vector2(dir * spacing * i, 0f), h, 0.45f + h * 0.12f, dir, i * interval);
+                MockHolo.SpikeAt(start + new Vector2(dir * spacing * i, 0f), h * 1.25f, (0.45f + h * 0.12f) * 2f, dir, i * interval); // ホログラムの氷柱
+                MockIceShardsLater.Spawn(start + new Vector2(dir * spacing * i, 0f), i * interval);
             }
         }
 
         /// <summary>足元から左右に氷柱を広げる。</summary>
         public static void IceBurst(Vector2 center, int perSide, float spacing, float height)
         {
-            MockIceSpike.Spawn(center, height * 1.2f, 0.7f, 1, 0f);
+            MockHolo.SpikeAt(center, height * 1.5f, 1.6f, 1, 0f);
             IceSpikes(center + new Vector2(spacing, 0f), 1, perSide, spacing, height, 0.03f);
             IceSpikes(center - new Vector2(spacing, 0f), -1, perSide, spacing, height, 0.03f);
             Impact(center + new Vector2(0f, 0.4f), MockArt.IceMid);
@@ -120,6 +153,28 @@ namespace DeadOrDie.Mock
             var c = color;
             c.a *= 1f - t * t;
             sr.color = c;
+        }
+    }
+
+    /// <summary>少し遅れて氷のかけらを散らす（ホログラムの氷柱の出だしに合わせる）。</summary>
+    public sealed class MockIceShardsLater : MonoBehaviour
+    {
+        float delay;
+
+        public static void Spawn(Vector2 pos, float delay)
+        {
+            var go = new GameObject("IceShardsLater");
+            go.transform.SetParent(MockVfx.Root, false);
+            go.transform.position = pos;
+            go.AddComponent<MockIceShardsLater>().delay = delay;
+        }
+
+        void Update()
+        {
+            delay -= Time.deltaTime;
+            if (delay > 0f) return;
+            MockVfx.IceShards(transform.position, 3, 5f);
+            Destroy(gameObject);
         }
     }
 

@@ -256,36 +256,43 @@ namespace DeadOrDie.Mock
         });
 
         // ---------------- 氷の大剣（ピボット＝握り、+x が刃先） ----------------
+        // 機械の大剣：分厚い鋼の刃に装甲板と発光ライン、鍔は機関部（ピストンと排気口）
         static Func<Vector2, bool> BladeShape => MockCanvas.Poly(
-            V(0.05f, 0.10f), V(0.45f, 0.12f), V(0.85f, 0.14f), V(1.05f, 0.115f), V(1.35f, 0.135f), V(1.6f, 0.08f),
-            V(1.9f, 0f), V(1.6f, -0.075f), V(1.3f, -0.115f), V(0.95f, -0.125f), V(0.55f, -0.11f), V(0.05f, -0.10f));
+            V(0.10f, 0.20f), V(0.62f, 0.20f), V(0.70f, 0.27f), V(1.60f, 0.27f), V(1.68f, 0.22f), V(2.35f, 0.22f),
+            V(2.90f, -0.02f), V(2.55f, -0.22f), V(1.70f, -0.22f), V(1.62f, -0.17f), V(0.70f, -0.17f), V(0.62f, -0.22f),
+            V(0.10f, -0.22f));
+
+        static readonly Color Gun = new Color(0.30f, 0.33f, 0.38f);
+        static readonly Color Metal = new Color(0.62f, 0.66f, 0.72f);
+        static readonly Color MetalLight = new Color(0.86f, 0.89f, 0.93f);
+        static readonly Color Neon = new Color(0.35f, 0.95f, 1f);
 
         public static Sprite Sword => Get("sword", () =>
         {
-            var c = new MockCanvas(-0.28f, -0.24f, 1.95f, 0.24f);
+            var c = new MockCanvas(-0.48f, -0.62f, 2.95f, 0.62f);
             c.Fill(BladeShape, p =>
             {
-                var col = p.y > 0.07f ? IceLight : p.y < -0.07f ? IceDeep : IceMid;
-                if (Mathf.Abs(p.y) < 0.022f && p.x < 1.5f) col = new Color(0.42f, 0.72f, 0.98f, 0.95f); // 樋
-                if (Mathf.Repeat(p.x * 3.3f + p.y * 2.2f, 1f) < 0.07f) col = Color.Lerp(col, Color.white, 0.6f); // 結晶の面
+                var col = p.y > 0.06f ? MetalLight : p.y < -0.08f ? Gun : Metal;
+                if (p.x > 0.7f && p.x < 2.3f && Mathf.Abs(p.y - 0.02f) < 0.025f) col = Neon;               // 発光ライン
+                if (Mathf.Abs(Mathf.Repeat(p.x, 0.45f) - 0.22f) < 0.012f && p.x < 2.2f) col = Gun;          // 装甲板の継ぎ目
                 return col;
             });
-            c.Fill(MockCanvas.Poly(V(0.12f, 0.1f), V(0.22f, 0.22f), V(0.28f, 0.11f)), IceLight); // 根元の氷の結晶
-            c.Fill(MockCanvas.Poly(V(0.18f, -0.1f), V(0.26f, -0.21f), V(0.34f, -0.1f)), IceMid);
-            c.Fill(MockCanvas.Poly(V(0.6f, 0.12f), V(0.66f, 0.2f), V(0.72f, 0.13f)), IceLight);
-            c.Fill(MockCanvas.Poly(V(-0.02f, -0.17f), V(0.055f, -0.13f), V(0.055f, 0.13f), V(-0.02f, 0.17f)), Steel); // 鍔
-            c.Fill(MockCanvas.Ellipse(0.018f, 0f, 0.035f, 0.035f), Gem);
-            c.Fill(MockCanvas.Rect(-0.2f, -0.03f, -0.02f, 0.03f), Grip);                                            // 柄
-            c.Tint(p => p.x < -0.02f && p.x > -0.2f && Mathf.Repeat(p.x * 30f + p.y * 20f, 1f) < 0.3f, 1.8f);
-            c.Fill(MockCanvas.Ellipse(-0.225f, 0f, 0.042f, 0.042f), Steel);
-            c.Fill(MockCanvas.Ellipse(-0.225f, 0f, 0.018f, 0.018f), Gem);
-            return c.Build(IceInk);
+            // 機関部の鍔：四角い箱、上にピストン、下に排気口
+            c.Fill(MockCanvas.Rect(-0.08f, -0.38f, 0.14f, 0.38f), Gun);
+            c.Fill(MockCanvas.Rect(-0.05f, -0.34f, 0.11f, 0.34f), Metal);
+            c.Fill(MockCanvas.Rect(0.0f, 0.38f, 0.06f, 0.55f), MetalLight);
+            c.Fill(MockCanvas.Rect(-0.03f, -0.52f, 0.09f, -0.38f), Gun);
+            c.Fill(MockCanvas.Ellipse(0.03f, 0f, 0.05f, 0.05f), Neon);
+            c.Fill(MockCanvas.Rect(-0.36f, -0.04f, -0.08f, 0.04f), Grip);                                            // 両手で握る長い柄
+            c.Tint(p => p.x < -0.08f && p.x > -0.36f && Mathf.Repeat(p.x * 30f + p.y * 20f, 1f) < 0.3f, 1.8f);
+            c.Fill(MockCanvas.Rect(-0.46f, -0.07f, -0.36f, 0.07f), Gun);                                             // 柄頭
+            return c.Build(new Color(0.08f, 0.09f, 0.12f));
         });
 
         /// <summary>剣筋の残像用。刃の形だけを白で塗る（色は描画時に付ける）。</summary>
         public static Sprite BladeGhost => Get("bladeghost", () =>
         {
-            var c = new MockCanvas(-0.28f, -0.24f, 1.95f, 0.24f);
+            var c = new MockCanvas(-0.48f, -0.62f, 2.95f, 0.62f);
             c.Fill(BladeShape, Color.white);
             return c.Build(Color.clear);
         });
