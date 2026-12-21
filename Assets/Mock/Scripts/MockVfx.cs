@@ -69,6 +69,10 @@ namespace DeadOrDie.Mock
         public static void Ghost(Sprite sprite, Vector2 pos, Quaternion rot, Vector3 scale, Color color, float life, int order) =>
             Spawn(sprite, pos, rot, scale, scale, color, life, order);
 
+        /// <summary>大きさを変えながら消える一枚絵（三日月の斬撃など）。</summary>
+        public static void Ghost2(Sprite sprite, Vector2 pos, Quaternion rot, Vector3 scale, Vector3 endScale, Color color, float life, int order) =>
+            Spawn(sprite, pos, rot, scale, endScale, color, life, order);
+
         /// <summary>
         /// 大剣が地面を叩いた衝撃。土ぼこりが左右に吹き、火花が跳ね、画面が揺れる。power は 0.5〜1.5 くらい。
         /// </summary>
@@ -137,18 +141,23 @@ namespace DeadOrDie.Mock
             Impact(center + new Vector2(0f, 0.4f), MockArt.IceMid);
         }
 
-        void Update()
+        void Update() => Step(Time.deltaTime);
+
+        /// <summary>dt秒ぶん進める（止めた時間の中で1Fずつ撮るときにも使う）。</summary>
+        public void Step(float dt)
         {
-            life -= Time.deltaTime;
+            if (dt <= 0f) return;
+            life -= dt;
             if (life <= 0f)
             {
+                gameObject.SetActive(false); // 同じフレーム内でも二度と映らないように
                 Destroy(gameObject);
                 return;
             }
             float t = 1f - life / maxLife;
-            velocity.y -= gravity * Time.deltaTime;
-            transform.position += (Vector3)(velocity * Time.deltaTime);
-            if (spin != 0f) transform.Rotate(0f, 0f, spin * Time.deltaTime);
+            velocity.y -= gravity * dt;
+            transform.position += (Vector3)(velocity * dt);
+            if (spin != 0f) transform.Rotate(0f, 0f, spin * dt);
             transform.localScale = Vector3.Lerp(startScale, endScale, t);
             var c = color;
             c.a *= 1f - t * t;

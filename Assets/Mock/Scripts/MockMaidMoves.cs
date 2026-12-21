@@ -21,12 +21,15 @@ namespace DeadOrDie.Mock
         public static Pose Planted(Pose p)
         {
             const float Leg = 0.86f, Hip = 0.90f;
-            float ff = Mathf.Min(p.FootF.x * 1.35f + 0.06f, 0.62f);
-            float fb = Mathf.Max(p.FootB.x * 1.35f - 0.07f, -0.56f);
-            p.FootF.x = ff; p.FootB.x = fb;
-            // いちばん開いた足が地面に届く高さまで腰を下げる
-            float spread = Mathf.Max(Mathf.Abs(ff - p.BodyX - 0.03f), Mathf.Abs(fb - p.BodyX + 0.03f));
-            float low = Mathf.Min(p.FootF.y, p.FootB.y);
+            // 地面に着いている足だけ開く（蹴り上げている足はそのまま）
+            bool gf = p.FootF.y < 0.2f, gb = p.FootB.y < 0.2f;
+            if (gf) p.FootF.x = Mathf.Min(p.FootF.x * 1.35f + 0.06f, 0.62f);
+            if (gb) p.FootB.x = Mathf.Max(p.FootB.x * 1.35f - 0.07f, -0.56f);
+            // 着いている足のうち、いちばん開いた足が地面に届く高さまで腰を下げる
+            float spread = 0f, low = 1f;
+            if (gf) { spread = Mathf.Max(spread, Mathf.Abs(p.FootF.x - p.BodyX - 0.03f)); low = Mathf.Min(low, p.FootF.y); }
+            if (gb) { spread = Mathf.Max(spread, Mathf.Abs(p.FootB.x - p.BodyX + 0.03f)); low = Mathf.Min(low, p.FootB.y); }
+            if (!gf && !gb) return p;
             float need = low + Mathf.Sqrt(Mathf.Max(0.01f, Leg * Leg - spread * spread)) - Hip;
             p.BodyY = Mathf.Min(p.BodyY, need);
             return p;
@@ -139,27 +142,78 @@ namespace DeadOrDie.Mock
                 MaidPoses.A(hand, reach, sword, lean, 1f, flip, ffx, ffy, fbx, fby);
 
             // =========================================================
-            // 弱：大剣を短く持って、突きと小振りを交互に。発生2〜3F
+            // 弱：3段とも別の動き。柄で殴る → 片手で薙ぐ → 剣を支えに蹴り上げる
+            // どれも発生5F・硬直3F。振りの間はほぼ1Fごとに絵を変えて、コマ送りに見せない
             // =========================================================
-            var l1 = new MockMove { Name = "弱・小突き", Total = 10, ComboFrom = 3, ComboTo = 10, DashCancelFrom = 4, SkillCancelFrom = 3, JumpCancelFrom = 4, SlashColor = lightCol, SlashWidth = 0.6f };
-            l1.Hits.Add(H(2, 3, 1.75f, 1.2f, 1.9f, 0.6f, 2, 0.8f, 0f, 12, 2, 0.01f, 0, 0f));
-            l1.Impulses.Add(I(1, 2, vx: 2f));
-            l1.Anim = new PoseClip()
-                .K(0, S(-25f, 0.45f, 12f, lean: -2f, tw: -1f))                                  // 肩を後ろへ引き、肘をたたむ
-                .K(1, S(-12f, 0.75f, 6f, lean: 8f, bodyX: 0.03f, ffx: 0.36f, tw: 0f), Out)      // 腰から先に前へ
-                .K(2, S(-5f, 1f, 2f, lean: 16f, bodyX: 0.08f, ffx: 0.42f, tw: 1f), Out)         // 肩ごと突き出す
-                .K(4, S(-8f, 1f, -4f, lean: 18f, bodyX: 0.09f, ffx: 0.42f, tw: 1.1f))           // 剣の重さで少し沈む
-                .K(10, S(-20f, 0.65f, 20f, lean: 8f, tw: 0.2f));
+            MockMove Light(string name) => new MockMove
+            {
+                Name = name, Total = 9, ComboFrom = 6, ComboTo = 9, DashCancelFrom = 7, SkillCancelFrom = 6, JumpCancelFrom = 7,
+                SlashColor = lightCol, SlashWidth = 0.6f
+            };
 
-            var l2 = new MockMove { Name = "弱・小振り", Total = 11, ComboFrom = 4, ComboTo = 11, DashCancelFrom = 5, SkillCancelFrom = 4, JumpCancelFrom = 5, SlashColor = lightCol, SlashWidth = 0.6f };
-            l2.Hits.Add(H(3, 4, 1.5f, 1.0f, 2.2f, 1.5f, 3, 0.8f, 0f, 13, 2, 0.015f, 0, -20f));
-            l2.Impulses.Add(I(1, 2, vx: 2f));
+            // どの弱も同じ区切りで、1Fごとに違う姿勢を描く：
+            //   0F 入り / 1〜3F 構え（だんだん深く溜める）/ 4F 振り出し
+            //   5〜6F 攻撃（当たってからさらに伸びる）/ 7F 勢いで行き過ぎる / 8〜9F 戻り
+
+            // 弱1・斬り上げ：低く沈んで剣を後ろ下に引き、足元から前上へ振り抜く。一振りごとに大きく前へ滑る
+            var l1 = Light("弱・斬り上げ");
+            l1.Hits.Add(H(5, 6, 1.3f, 1.4f, 2.2f, 2.0f, 2, 1.5f, 1.5f, 12, 3, 0.03f, 1, 0f));
+            l1.Impulses.Add(I(1, 3, vx: -1f));
+            l1.Impulses.Add(I(4, 6, vx: 10f));
+            l1.Impulses.Add(I(7, 9, vx: 0f));
+            Fx(l1, 5, p => MockArc.Slash(p.Pos + new Vector2(0.3f * p.Facing, 1.4f), p.Facing, 1.9f, -150f, 85f));
+            l1.Anim = new PoseClip()
+                .K(0, S(-80f, 0.7f, -120f, lean: 10f, tw: -0.4f))
+                .K(1, S(-122f, 0.75f, -148f, lean: 16f, bodyY: -0.1f, ffx: 0.5f, fbx: -0.4f, tw: -0.9f))          // 沈み始める
+                .K(2, S(-143f, 0.79f, -161f, lean: 20f, bodyY: -0.14f, ffx: 0.54f, fbx: -0.44f, tw: -1.1f))
+                .K(3, S(-154f, 0.82f, -170f, lean: 24f, bodyY: -0.18f, ffx: 0.57f, fbx: -0.47f, tw: -1.3f))      // いちばん溜めた姿勢
+                .K(4, S(-45f, 1f, -25f, lean: 14f, bodyY: -0.1f, ffx: 0.6f, tw: 0f))                              // 足元をくぐる
+                .K(5, S(58f, 1f, 70f, lean: -5f, bodyX: 0.1f, ffx: 0.62f, fbx: -0.36f, tw: 1.2f))                 // 当たる
+                .K(6, S(74f, 1f, 88f, lean: -10f, bodyX: 0.13f, ffx: 0.62f, fbx: -0.36f, tw: 1.32f))             // まだ伸びていく
+                .K(7, S(93f, 0.92f, 110f, lean: -12f, bodyX: 0.14f, ffx: 0.62f, tw: 1.4f))                        // 行き過ぎる
+                .K(8, S(78f, 0.8f, 120f, lean: -7f, bodyX: 0.12f, ffx: 0.56f, tw: 1.0f))                          // 腕が戻り始める
+                .K(9, S(60f, 0.7f, 125f, lean: -2f, bodyX: 0.1f, ffx: 0.5f, tw: 0.6f));
+            l1.ArcFx = true;
+
+            // 弱2・片手薙ぎ：剣を背中に回して溜め、右腕一本で水平に薙ぐ
+            var l2 = Light("弱・片手薙ぎ");
+            l2.Hits.Add(H(5, 6, 1.5f, 1.0f, 2.4f, 1.2f, 3, 1.5f, 0f, 13, 3, 0.03f, 0, 0f));
+            l2.Impulses.Add(I(1, 3, vx: 0f));
+            l2.Impulses.Add(I(4, 6, vx: 9f));
+            Fx(l2, 5, p => MockArc.Slash(p.Pos + new Vector2(0.2f * p.Facing, 1.1f), p.Facing, 2.1f, 175f, -45f));
+            l2.ArcFx = true;
+            l2.Impulses.Add(I(7, 9, vx: 0f));
             l2.Anim = new PoseClip()
-                .K(0, S(45f, 0.6f, 105f, lean: -2f, tw: -1f))                                   // 肩甲骨を寄せて剣を後ろへ倒す
-                .K(2, S(15f, 0.85f, 70f, lean: 8f, tw: -0.2f), Out)                             // 腕が先に下り、剣は遅れる
-                .K(3, S(-25f, 1f, -15f, lean: 16f, bodyX: 0.06f, ffx: 0.4f, tw: 1f), Out)       // 手首を返して剣が追い越す
-                .K(5, S(-35f, 0.95f, -40f, lean: 18f, bodyX: 0.07f, ffx: 0.42f, tw: 1.1f), Out) // 振り抜き
-                .K(11, S(-20f, 0.6f, 10f, lean: 6f, tw: 0.2f));
+                .K(0, S(90f, 0.7f, 160f, lean: 0f, two: 0.3f, tw: -0.5f))
+                .K(1, S(130f, 0.75f, 178f, lean: -5f, two: 0.1f, ffx: 0.38f, tw: -0.9f))                          // 剣を背中へ回し始める
+                .K(2, S(152f, 0.78f, 190f, lean: -9f, two: 0f, bodyX: -0.02f, ffx: 0.4f, tw: -1.15f))
+                .K(3, S(168f, 0.8f, 198f, lean: -13f, two: 0f, bodyX: -0.05f, ffx: 0.41f, tw: -1.35f))           // 胸を開き切る
+                .K(4, S(80f, 1f, 150f, lean: 6f, two: 0f, ffx: 0.5f, tw: -0.1f))                                  // 腕が先に走り、剣は後ろに残る
+                .K(5, S(12f, 1f, 12f, lean: 18f, two: 0f, bodyX: 0.09f, ffx: 0.58f, tw: 1.1f))                    // 当たる
+                .K(6, S(-15f, 1f, -18f, lean: 22f, two: 0f, bodyX: 0.1f, ffx: 0.58f, tw: 1.28f))                 // 振り抜いていく
+                .K(7, S(-48f, 1f, -55f, lean: 25f, two: 0f, bodyX: 0.11f, ffx: 0.58f, tw: 1.4f))                 // 剣先が下へ流れる
+                .K(8, S(-58f, 0.92f, -66f, lean: 22f, two: 0.25f, bodyX: 0.1f, ffx: 0.55f, tw: 1.2f))           // 左手が戻ってくる
+                .K(9, S(-60f, 0.85f, -70f, lean: 20f, two: 0.5f, bodyX: 0.08f, ffx: 0.52f, tw: 1f));            // 左手を添えて止める
+
+            // 弱3・横一文字：2撃目で前下へ流れた剣を、そのまま体の脇を通して後ろへ回し、腰の高さで前へ大きく薙ぎ払う。締めの一撃
+            var l3 = Light("弱・横一文字");
+            l3.Hits.Add(H(5, 6, 1.6f, 1.0f, 3.0f, 1.1f, 4, 3.5f, 1f, 16, 4, 0.06f, 1, 0f));
+            l3.Impulses.Add(I(1, 3, vx: 0f));
+            l3.Impulses.Add(I(4, 6, vx: 11f));
+            l3.Impulses.Add(I(7, 9, vx: 0f));
+            Fx(l3, 5, p => MockArc.Slash(p.Pos + new Vector2(0.3f * p.Facing, 1.0f), p.Facing, 2.4f, 185f, -10f, 0.42f));
+            l3.ArcFx = true;
+            l3.Anim = new PoseClip()
+                .K(0, S(-58f, 0.88f, -68f, lean: 18f, two: 0.4f, bodyX: 0.06f, ffx: 0.52f, tw: 0.9f))                       // 2撃目の振り終わりから
+                .K(1, S(-100f, 0.85f, -140f, lean: 14f, two: 0.2f, bodyY: -0.06f, ffx: 0.5f, fbx: -0.42f, tw: 0.2f))       // 剣先を足元から後ろへ流す
+                .K(2, S(-150f, 0.85f, -172f, lean: 9f, two: 0f, bodyY: -0.1f, ffx: 0.52f, fbx: -0.46f, tw: -0.6f))
+                .K(3, S(185f, 0.9f, 181f, lean: 4f, two: 0f, bodyY: -0.12f, ffx: 0.54f, fbx: -0.48f, tw: -1.3f))          // 腰の高さで真後ろに構え切る
+                .K(4, S(-75f, 0.75f, -55f, lean: 16f, two: 0f, bodyX: 0.05f, bodyY: -0.1f, ffx: 0.6f, tw: 0.3f))          // 腰の脇を通って前へ
+                .K(5, S(8f, 1f, 5f, lean: 24f, two: 0f, bodyX: 0.14f, bodyY: -0.08f, ffx: 0.66f, fbx: -0.4f, tw: 1.25f))   // 当たる
+                .K(6, S(-5f, 1f, -8f, lean: 28f, two: 0f, bodyX: 0.17f, bodyY: -0.09f, ffx: 0.68f, fbx: -0.4f, tw: 1.4f))  // 振り抜いていく
+                .K(7, S(-30f, 1f, -35f, lean: 30f, two: 0f, bodyX: 0.19f, ffx: 0.68f, tw: 1.5f))                          // 勢いで行き過ぎる
+                .K(8, S(-45f, 0.9f, -60f, lean: 22f, two: 0.25f, bodyX: 0.16f, ffx: 0.62f, tw: 1.1f))
+                .K(9, S(-50f, 0.8f, -75f, lean: 14f, two: 0.5f, bodyX: 0.12f, ffx: 0.55f, tw: 0.6f));                     // 左手を添えて止める
 
             MockMove AirLight(string name, Pose wind, Pose hit, int hitFrame, float angle)
             {
@@ -467,10 +521,11 @@ namespace DeadOrDie.Mock
             set.Link(set.AirDash, Hv, AttackDir.Down, hAir);
 
             set.Link(l1, L, l2);
-            set.Link(l2, L, l1);
+            set.Link(l2, L, l3);
+            set.Link(l3, L, l1);
             set.Link(al1, L, al2);
             set.Link(al2, L, al1);
-            foreach (var l in new[] { l1, l2 })
+            foreach (var l in new[] { l1, l2, l3 })
             {
                 set.Link(l, M, g1);
                 set.Link(l, M, AttackDir.Up, launcher);
@@ -509,7 +564,7 @@ namespace DeadOrDie.Mock
             set.Link(h1, Hv, AttackDir.Down, hRise);
 
             // ---- フレームデータ（発生＝攻撃まで / 硬直＝攻撃から終了まで） ----
-            foreach (var m in new[] { l1, l2, al1, al2 }) Retime(m, 5, 3);               // 弱
+            foreach (var m in new[] { l1, l2, l3, al1, al2 }) Retime(m, 5, 3);               // 弱
             foreach (var m in new[] { g1, g2, a1, a2 }) Retime(m, 6, 5);                 // 中
             foreach (var m in new[] { g3, g4, launcher, a3 }) Retime(m, 7, 6);           // 中（締め・派生）
             Retime(h1, 8, 7);                                                            // 強

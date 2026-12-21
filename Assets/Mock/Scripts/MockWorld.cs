@@ -13,6 +13,8 @@ namespace DeadOrDie.Mock
         public Color SparkColor = new Color(1f, 0.95f, 0.7f);
         /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。null ならパーツで描く。</summary>
         public string FramesFolder;
+        /// <summary>一枚絵のコマ送りを入れた AnimatorController の Resources パス。</summary>
+        public string AnimController;
 
         MockFrameSet frames;
         bool framesLoaded;
@@ -20,7 +22,7 @@ namespace DeadOrDie.Mock
         {
             get
             {
-                if (!framesLoaded && FramesFolder != null) frames = MockFrameSet.Load(FramesFolder);
+                if (!framesLoaded && FramesFolder != null) frames = MockFrameSet.Load(FramesFolder, AnimController);
                 framesLoaded = true;
                 return frames;
             }
@@ -70,7 +72,7 @@ namespace DeadOrDie.Mock
 
         readonly MockCharacter[] characters =
         {
-            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f), FramesFolder = "MaidFrames" },
+            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f), FramesFolder = "MaidFrames", AnimController = "MaidAnim/Maid" },
             new MockCharacter { Name = "刀（仮の箱キャラ）", CreateMoves = MockMoveSet.CreateKatana },
         };
         int characterIndex;

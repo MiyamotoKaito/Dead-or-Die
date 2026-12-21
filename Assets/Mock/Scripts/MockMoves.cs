@@ -52,7 +52,8 @@ namespace DeadOrDie.Mock
         public MockMove FollowUp;                   // 最後まで出し切ったら自動で移行する技（一連の動作）
         public int ChargeUntil;                     // このフレームまで「溜め」の見た目にする
         public Color SlashColor = new Color(0.75f, 0.95f, 1f, 0.95f);
-        public float SlashWidth = 1f;               // 斬撃エフェクトの太さの倍率
+        public float SlashWidth = 1f;
+        public bool ArcFx;                          // 三日月の斬撃を出す技（刃の残像は並べない）               // 斬撃エフェクトの太さの倍率
         public PoseClip Anim;                        // 体の動き（パーツで描くキャラ用）
         public readonly List<MoveEvent> Events = new List<MoveEvent>(); // 特定フレームで出す演出
     }

@@ -25,7 +25,10 @@ namespace DeadOrDie.Mock
 
         public int Count { get; private set; }
 
-        public static MockFrameSet Load(string folder)
+        /// <summary>技ごとの AnimationClip を並べた AnimatorController（無ければ null で、従来どおりコードで絵を選ぶ）。</summary>
+        public RuntimeAnimatorController Controller { get; private set; }
+
+        public static MockFrameSet Load(string folder, string controller = null)
         {
             var json = Resources.Load<TextAsset>(folder + "/frames");
             if (json == null) return null;
@@ -47,6 +50,7 @@ namespace DeadOrDie.Mock
             }
             foreach (var l in set.keys.Values) l.Sort((a, b) => a.Frame.CompareTo(b.Frame));
             set.run.AddRange(runs.Values);
+            if (controller != null) set.Controller = Resources.Load<RuntimeAnimatorController>(controller);
             return set.Count > 0 ? set : null;
         }
 

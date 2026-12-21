@@ -120,7 +120,12 @@ namespace DeadOrDie.Mock
         // 一枚絵モード（AI生成のポーズ絵）。null ならパーツで描く
         MockFrameSet frames;
         SpriteRenderer frame;
+        // 一枚絵のコマ送りは AnimatorController の AnimationClip で流す。
+        // 時計はゲームの技フレーム（60F）が持つので、Animator は自分では進めず、毎回その時刻を指定して評価する
+        Animator animator;
+        readonly HashSet<string> missingStates = new HashSet<string>();
         public bool UsingFrames => frames != null;
+        public bool UsingAnimator => animator != null && animator.runtimeAnimatorController != null;
 
         Pose shown, blendFrom;
         float blendT = 1f, blendDur = 0.04f;
@@ -173,6 +178,9 @@ namespace DeadOrDie.Mock
             frames = set;
             if (frame == null) frame = MockSprites.Create("Frame", root, null, Color.white, baseOrder + 11);
             frame.enabled = set != null;
+            if (animator == null) animator = frame.gameObject.AddComponent<Animator>();
+            animator.runtimeAnimatorController = set?.Controller;
+            animator.enabled = false; // Update(0) で手動評価する
             foreach (var sr in parts)
                 if (sr != glow) sr.enabled = set == null;
         }
@@ -184,6 +192,35 @@ namespace DeadOrDie.Mock
             foreach (var h in m.Hits)
                 if (h.Group == 0 && p.MoveFrame >= h.Start - 3 && p.MoveFrame <= h.End + 2) return true;
             return false;
+        }
+
+        /// <summary>今の状態に対応するステートと、そのクリップ上の時刻（秒）。</summary>
+        (string state, float time) AnimState(MockPlayer p)
+        {
+            const float fps = 60f, eps = 0.01f; // キーちょうどのフレームで前のコマを拾わないよう少しだけ進める
+            var m = p.CurrentMove;
+            if (m != null && m.Anim != null) return (m.Name, (p.MoveFrame + eps) / fps);
+            if (p.IsDashing) return ("Dash", 0f);
+            if (!p.Grounded) return (p.Vel.y > 0f ? "JumpUp" : "Fall", 0f);
+            if (Mathf.Abs(p.Vel.x) < 0.3f) return ("Idle", 0f);
+            // 走りの1周（0..2π）を 8 コマのループクリップの時刻に直す
+            return ("Run", Mathf.Repeat(runPhase, Mathf.PI * 2f) / (Mathf.PI * 2f) * 8f / fps + eps / fps);
+        }
+
+        /// <summary>Animator で絵を出す。ステートが無ければ false（コードで選ぶ方に戻す）。</summary>
+        bool Animate(MockPlayer p)
+        {
+            if (!UsingAnimator) return false;
+            var (state, time) = AnimState(p);
+            int hash = Animator.StringToHash(state);
+            if (!animator.HasState(0, hash))
+            {
+                if (missingStates.Add(state)) Debug.LogWarning($"[MockPuppet] Animator にステート「{state}」がありません。コードで絵を選びます");
+                return false;
+            }
+            animator.PlayInFixedTime(hash, 0, time);
+            animator.Update(0f);
+            return true;
         }
 
         Sprite PickFrame(MockPlayer p)
@@ -259,16 +296,18 @@ namespace DeadOrDie.Mock
 
             if (frames != null)
             {
-                var sp = PickFrame(p);
-                if (sp != null && sp != frame.sprite)
+                var before = frame.sprite;
+                if (!Animate(p))
                 {
-                    // 振りの途中で絵が切り替わる瞬間は、前の絵を残像にしてつなぐ（コマの間の速さを見せる）
-                    if (frame.sprite != null && Swinging(p))
-                        MockVfx.Ghost(frame.sprite, frame.transform.position, Quaternion.identity,
-                            new Vector3(Mathf.Abs(root.localScale.x) * p.Facing, root.localScale.y, 1f),
-                            new Color(0.55f, 0.85f, 1f, 0.45f), 0.12f, baseOrder + 10);
-                    frame.sprite = sp;
+                    var picked = PickFrame(p);
+                    if (picked != null) frame.sprite = picked;
                 }
+                var sp = frame.sprite;
+                // 振りの途中で絵が切り替わる瞬間は、前の絵を残像にしてつなぐ（コマの間の速さを見せる）
+                if (sp != null && before != null && sp != before && Swinging(p) && !(p.CurrentMove?.ArcFx ?? false))
+                    MockVfx.Ghost(before, frame.transform.position, Quaternion.identity,
+                        new Vector3(Mathf.Abs(root.localScale.x) * p.Facing, root.localScale.y, 1f),
+                        new Color(0.55f, 0.85f, 1f, 0.32f), 0.08f, baseOrder + 10);
                 // 絵には向きの反転が描き込み済みなので、体の向きだけで左右を決める
                 frame.transform.localPosition = Vector3.zero;
                 frame.transform.localRotation = Quaternion.identity;
@@ -397,7 +436,7 @@ namespace DeadOrDie.Mock
         {
             var m = p.CurrentMove;
             bool swing = false;
-            if (m != null && m.Anim != null)
+            if (m != null && m.Anim != null && !m.ArcFx)
                 foreach (var h in m.Hits)
                     if (p.MoveFrame >= h.Start - 2 && p.MoveFrame <= h.End + 1) swing = true;
             if (!swing)
