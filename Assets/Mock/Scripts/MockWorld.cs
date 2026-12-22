@@ -63,6 +63,8 @@ namespace DeadOrDie.Mock
 
         [Header("表示")]
         public bool ShowHitboxes = true;
+        [Tooltip("カメラに映る縦の半分の長さ。小さいほどキャラが大きく見える")]
+        [Range(2.5f, 6f)] public float CameraSize = 3.6f;
         public int DummyCount = 3;
 
         public readonly List<MockSolid> Solids = new List<MockSolid>();
@@ -81,7 +83,9 @@ namespace DeadOrDie.Mock
         Camera cam;
         float shake;
         float zoomPunch;
-        const float BaseOrthoSize = 6f;
+        const float RefCameraSize = 6f; // 寄りと揺れの強さを決めたときのカメラの大きさ
+        float CameraRatio => CameraSize / RefCameraSize; // 寄るほど同じ量でも大きく見えるので、寄りと揺れをこの比率で弱める
+        float CameraFloorY => CameraSize * 0.58f;        // 地面にいるときのカメラの高さ（床が画面の下から約2割に見える）
         Vector3 camBase;
 
         int comboCount, comboDamage, comboIdle;
@@ -96,7 +100,7 @@ namespace DeadOrDie.Mock
             cam = Camera.main;
             if (cam != null)
             {
-                cam.orthographicSize = 6f;
+                cam.orthographicSize = CameraSize;
                 cam.backgroundColor = new Color(0.08f, 0.09f, 0.13f);
                 cam.clearFlags = CameraClearFlags.SolidColor;
                 // モックでは色をそのまま見たいのでポストプロセスを切る
@@ -123,7 +127,7 @@ namespace DeadOrDie.Mock
             }
 
             debugRoot = new GameObject("MockDebugBoxes").transform;
-            if (cam != null) camBase = new Vector3(Player.Pos.x, 3.5f, cam.transform.position.z);
+            if (cam != null) camBase = new Vector3(Player.Pos.x, CameraFloorY, cam.transform.position.z);
         }
 
         void BuildStage()
@@ -248,13 +252,14 @@ namespace DeadOrDie.Mock
             if (cam == null) return;
             // 寄ったあと、ヒットストップが明けてからゆっくり戻す
             if (Player.Hitstop <= 0) zoomPunch = Mathf.MoveTowards(zoomPunch, 0f, 3f * Time.deltaTime);
-            cam.orthographicSize = BaseOrthoSize - zoomPunch;
-            float targetX = Mathf.Clamp(Player.Pos.x, -12f, 12f);
-            float targetY = Mathf.Max(3.5f, Player.Pos.y + 1.5f);
+            cam.orthographicSize = CameraSize - zoomPunch * CameraRatio;
+            float limitX = Mathf.Max(0f, 22.7f - CameraSize * cam.aspect); // 左右の壁の外を映さない
+            float targetX = Mathf.Clamp(Player.Pos.x, -limitX, limitX);
+            float targetY = Mathf.Max(CameraFloorY, Player.Pos.y + 1.2f);
             float k = 1f - Mathf.Exp(-8f * Time.deltaTime);
             camBase.x = Mathf.Lerp(camBase.x, targetX, k);
             camBase.y = Mathf.Lerp(camBase.y, targetY, k);
-            Vector2 offset = shake > 0f ? Random.insideUnitCircle * shake : Vector2.zero;
+            Vector2 offset = shake > 0f ? Random.insideUnitCircle * (shake * CameraRatio) : Vector2.zero;
             cam.transform.position = camBase + (Vector3)offset;
         }
 

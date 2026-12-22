@@ -131,6 +131,7 @@ namespace DeadOrDie.Mock
         float blendT = 1f, blendDur = 0.04f;
         object source;
         bool hasShown;
+        float idleTime; // 待機に入ってからの秒数（待機クリップのループ再生に使う）
         float runPhase, skirtSway, skirtVel, hairSway, hairVel, glowAlpha;
 
         Vector2 prevG;
@@ -202,7 +203,7 @@ namespace DeadOrDie.Mock
             if (m != null && m.Anim != null) return (m.Name, (p.MoveFrame + eps) / fps);
             if (p.IsDashing) return ("Dash", 0f);
             if (!p.Grounded) return (p.Vel.y > 0f ? "JumpUp" : "Fall", 0f);
-            if (Mathf.Abs(p.Vel.x) < 0.3f) return ("Idle", 0f);
+            if (Mathf.Abs(p.Vel.x) < 0.3f) return ("Idle", idleTime);
             // 走りの1周（0..2π）を 8 コマのループクリップの時刻に直す
             return ("Run", Mathf.Repeat(runPhase, Mathf.PI * 2f) / (Mathf.PI * 2f) * 8f / fps + eps / fps);
         }
@@ -258,6 +259,8 @@ namespace DeadOrDie.Mock
 
         public void Render(MockPlayer p, float dt)
         {
+            bool idling = p.CurrentMove == null && !p.IsDashing && p.Grounded && Mathf.Abs(p.Vel.x) < 0.3f;
+            idleTime = idling ? idleTime + dt : 0f;
             var target = Target(p, dt);
             object src = p.CurrentMove != null && p.CurrentMove.Anim != null ? p.CurrentMove : Loco;
             if (!hasShown)

@@ -41,7 +41,10 @@ namespace DeadOrDie.Mock
                 if (sp == null) continue;
                 set.Count++;
                 if (e.id.StartsWith("loco_Run")) runs[e.frame] = sp;
-                else if (e.id.StartsWith("loco_")) set.loco[e.move] = sp;
+                else if (e.id.StartsWith("loco_"))
+                {
+                    if (!set.loco.ContainsKey(e.move)) set.loco[e.move] = sp; // 複数コマある動き（待機）は最初のコマを代表にする
+                }
                 else
                 {
                     if (!set.keys.TryGetValue(e.move, out var l)) set.keys[e.move] = l = new List<Key>();

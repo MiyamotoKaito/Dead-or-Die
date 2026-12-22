@@ -55,7 +55,7 @@ namespace DeadOrDie.Mock.EditorTools
                 string file = loco ? (move == "Run" ? "loco_Run" : keys[0].id) : keys[0].id.Split('_')[0];
                 float last = keys[keys.Count - 1].frame;
                 float end = loco
-                    ? (move == "Run" ? keys.Count : 1f)
+                    ? (move == "Run" ? keys.Count : keys.Count > 1 ? last + (last - keys[keys.Count - 2].frame) : 1f) // 最後のコマも他と同じ長さだけ見せる
                     : (totals.TryGetValue(move, out var t) ? Mathf.Max(t, last + 1f) : last + 1f);
                 var clip = WriteClip(AnimFolder + "/" + file + ".anim", keys, end, loop: loco);
                 if (clip != null) clips.Add((move, clip));
