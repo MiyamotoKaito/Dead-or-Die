@@ -136,3 +136,6 @@ crashlytics-build.properties
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# NuGet(R3など)のDLLは、PC側の全体設定で *.dll が除外されていてもコミットする
+!/Assets/Packages/**/*.dll
