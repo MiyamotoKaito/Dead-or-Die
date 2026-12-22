@@ -27,8 +27,8 @@ namespace DeadOrDie.Mock
             }
         }
 
-        /// <summary>根元をピボットにした、+x 向きに伸びる反った刃のかけら（長さ1）。</summary>
-        public static Sprite Shard => shard != null ? shard : (shard = Build(0.22f, 0.13f, false));
+        /// <summary>根元をピボットにした、+x 向きに伸びるまっすぐな光の刃（長さ1）。</summary>
+        public static Sprite Shard => shard != null ? shard : (shard = Build(0f, 0.17f, false));
 
         /// <summary>地面から上に伸びる、まっすぐな氷柱（高さ1、幅1）。</summary>
         public static Sprite Spike => spike != null ? spike : (spike = Build(0f, 0.17f, true));
@@ -63,8 +63,8 @@ namespace DeadOrDie.Mock
                 float spine = Mathf.Exp(-Mathf.Pow((y - c) / 0.006f, 2f)) * 0.7f * (1f - Smooth(0.55f, 0.9f, xc));
                 // 内側の斜めの切り込み（結晶の面）
                 float facet = inside && Mathf.Repeat(xc * 7f + (y - c) * 9f, 1f) < 0.05f ? 0.6f : 0f;
-                float core = Mathf.Clamp01(edge + (inside ? 0.28f + spine + facet : 0f));
-                float glow = inside ? 0.75f : 0.9f * Mathf.Exp(-d / 0.05f);
+                float core = Mathf.Clamp01(edge + (inside ? 0.10f + spine + facet : 0f));
+                float glow = inside ? 0.42f : 0.6f * Mathf.Exp(-d / 0.05f);
                 float a = Mathf.Clamp01(Mathf.Max(glow, core));
                 px[j * W + i] = new Color32((byte)(core * 255), 255, 255, (byte)(a * 255));
             }
@@ -107,14 +107,14 @@ namespace DeadOrDie.Mock
                 float t = inner <= 1 ? 0.5f : i / (float)(inner - 1);
                 float a = Mathf.Lerp(fromDeg, toDeg, t) + Random.Range(-12f, 12f);
                 float len = size * Random.Range(0.35f, 0.6f);
-                MockHoloShard.Spawn(Shard, origin, facing > 0 ? a : 180f - a, facing, len, len * 0.55f, 0.03f + i * stagger, life * 0.8f, order: 3);
+                MockHoloShard.Spawn(Shard, origin, facing > 0 ? a : 180f - a, facing, len, len * 0.3f, 0.03f + i * stagger, life * 0.8f, order: 3);
             }
             for (int i = 0; i < count; i++)
             {
                 float t = count <= 1 ? 0.5f : i / (float)(count - 1);
                 float a = Mathf.Lerp(fromDeg, toDeg, t) + Random.Range(-5f, 5f);
                 float len = size * Random.Range(0.6f, 1f) * (0.75f + 0.25f * Mathf.Sin(t * Mathf.PI));
-                float thick = len * Random.Range(0.85f, 1.2f); // 長さと同じ倍率で太らせる（形の比率を保つ）
+                float thick = len * Random.Range(0.26f, 0.36f); // 細い光の筋にして、1本ずつ見えるようにする
                 var pos = origin + Random.insideUnitCircle * size * 0.05f;
                 MockHoloShard.Spawn(Shard, pos, facing > 0 ? a : 180f - a, facing, len, thick, i * stagger, life);
             }
@@ -124,7 +124,7 @@ namespace DeadOrDie.Mock
         public static void SpikeAt(Vector2 basePos, float height, float width, int dir, float delay)
         {
             float tilt = -dir * Random.Range(4f, 16f);
-            MockHoloShard.Spawn(Spike, basePos + new Vector2(0f, -0.05f), 90f + tilt, 1, height, height * Mathf.Clamp(width / height, 0.75f, 1.4f), delay, 0.55f, vertical: true, order: 29);
+            MockHoloShard.Spawn(Spike, basePos + new Vector2(0f, -0.05f), 90f + tilt, 1, height, height * Mathf.Clamp(width / height, 0.45f, 0.65f), delay, 0.55f, vertical: true, order: 29);
         }
     }
 

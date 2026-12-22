@@ -123,6 +123,7 @@ namespace DeadOrDie.Mock
         // 一枚絵のコマ送りは AnimatorController の AnimationClip で流す。
         // 時計はゲームの技フレーム（60F）が持つので、Animator は自分では進めず、毎回その時刻を指定して評価する
         Animator animator;
+        MockClipSections sections; // まとめたクリップの中で、各技がどこにあるか
         readonly HashSet<string> missingStates = new HashSet<string>();
         public bool UsingFrames => frames != null;
         public bool UsingAnimator => animator != null && animator.runtimeAnimatorController != null;
@@ -132,6 +133,7 @@ namespace DeadOrDie.Mock
         object source;
         bool hasShown;
         float idleTime; // 待機に入ってからの秒数（待機クリップのループ再生に使う）
+        const float RunPhasePerUnit = 2.8f; // 1ユニット進むごとに脚の周期を進める量（走りの速さ 7.5 で1周 約0.3秒）
         float runPhase, skirtSway, skirtVel, hairSway, hairVel, glowAlpha;
 
         Vector2 prevG;
@@ -182,21 +184,14 @@ namespace DeadOrDie.Mock
             if (animator == null) animator = frame.gameObject.AddComponent<Animator>();
             animator.runtimeAnimatorController = set?.Controller;
             animator.enabled = false; // Update(0) で手動評価する
+            animator.fireEvents = false; // クリップのイベントは区切りの目印にだけ使う
+            sections = new MockClipSections(set?.Controller);
             foreach (var sr in parts)
                 if (sr != glow) sr.enabled = set == null;
         }
 
-        static bool Swinging(MockPlayer p)
-        {
-            var m = p.CurrentMove;
-            if (m == null) return false;
-            foreach (var h in m.Hits)
-                if (h.Group == 0 && p.MoveFrame >= h.Start - 3 && p.MoveFrame <= h.End + 2) return true;
-            return false;
-        }
-
-        /// <summary>今の状態に対応するステートと、そのクリップ上の時刻（秒）。</summary>
-        (string state, float time) AnimState(MockPlayer p)
+        /// <summary>今の状態に対応する区間の名前と、区間の先頭からの時刻（秒）。</summary>
+        (string section, float time) AnimState(MockPlayer p)
         {
             const float fps = 60f, eps = 0.01f; // キーちょうどのフレームで前のコマを拾わないよう少しだけ進める
             var m = p.CurrentMove;
@@ -204,22 +199,21 @@ namespace DeadOrDie.Mock
             if (p.IsDashing) return ("Dash", 0f);
             if (!p.Grounded) return (p.Vel.y > 0f ? "JumpUp" : "Fall", 0f);
             if (Mathf.Abs(p.Vel.x) < 0.3f) return ("Idle", idleTime);
-            // 走りの1周（0..2π）を 8 コマのループクリップの時刻に直す
-            return ("Run", Mathf.Repeat(runPhase, Mathf.PI * 2f) / (Mathf.PI * 2f) * 8f / fps + eps / fps);
+            // 走りの1周（0..2π）を、1コマ1フレームで並べたループクリップの時刻に直す
+            return ("Run", Mathf.Repeat(runPhase, Mathf.PI * 2f) / (Mathf.PI * 2f) * frames.RunCount / fps + eps / fps);
         }
 
-        /// <summary>Animator で絵を出す。ステートが無ければ false（コードで選ぶ方に戻す）。</summary>
+        /// <summary>Animator で絵を出す。区間が無ければ false（コードで選ぶ方に戻す）。</summary>
         bool Animate(MockPlayer p)
         {
             if (!UsingAnimator) return false;
-            var (state, time) = AnimState(p);
-            int hash = Animator.StringToHash(state);
-            if (!animator.HasState(0, hash))
+            var (name, time) = AnimState(p);
+            if (!sections.TryGet(name, out var section) || !animator.HasState(0, section.StateHash))
             {
-                if (missingStates.Add(state)) Debug.LogWarning($"[MockPuppet] Animator にステート「{state}」がありません。コードで絵を選びます");
+                if (missingStates.Add(name)) Debug.LogWarning($"[MockPuppet] AnimationClip に区間「{name}」がありません。コードで絵を選びます");
                 return false;
             }
-            animator.PlayInFixedTime(hash, 0, time);
+            animator.PlayInFixedTime(section.StateHash, 0, section.ToClipTime(time));
             animator.Update(0f);
             return true;
         }
@@ -253,7 +247,7 @@ namespace DeadOrDie.Mock
             idle.BodyY += Mathf.Sin(Time.time * 3f) * 0.012f; // 呼吸
             float speed = Mathf.Abs(p.Vel.x);
             if (speed < 0.3f) return idle;
-            runPhase += speed * dt * 4.2f;
+            runPhase += speed * dt * RunPhasePerUnit;
             return Pose.Lerp(idle, MaidPoses.Run(runPhase), Mathf.Clamp01(speed / 6f));
         }
 
@@ -299,18 +293,11 @@ namespace DeadOrDie.Mock
 
             if (frames != null)
             {
-                var before = frame.sprite;
                 if (!Animate(p))
                 {
                     var picked = PickFrame(p);
                     if (picked != null) frame.sprite = picked;
                 }
-                var sp = frame.sprite;
-                // 振りの途中で絵が切り替わる瞬間は、前の絵を残像にしてつなぐ（コマの間の速さを見せる）
-                if (sp != null && before != null && sp != before && Swinging(p) && !(p.CurrentMove?.ArcFx ?? false))
-                    MockVfx.Ghost(before, frame.transform.position, Quaternion.identity,
-                        new Vector3(Mathf.Abs(root.localScale.x) * p.Facing, root.localScale.y, 1f),
-                        new Color(0.55f, 0.85f, 1f, 0.32f), 0.08f, baseOrder + 10);
                 // 絵には向きの反転が描き込み済みなので、体の向きだけで左右を決める
                 frame.transform.localPosition = Vector3.zero;
                 frame.transform.localRotation = Quaternion.identity;
@@ -450,6 +437,7 @@ namespace DeadOrDie.Mock
 
             var pose = m.Anim.Evaluate(p.MoveFrame);
             var r = Solve(pose);
+            if (frames != null) r.G += frames.GripOffset(m.Name, p.MoveFrame, f => Solve(m.Anim.Evaluate(f)).G); // 絵に描かれた剣の位置に合わせる
             int face = p.Facing * (pose.Flip >= 0.5f ? -1 : 1);
             if (hasPrev && prevFace == face)
             {
@@ -458,14 +446,14 @@ namespace DeadOrDie.Mock
                 {
                     bool heavy = m.SlashWidth >= 1.5f;
                     var col = Color.Lerp(m.SlashColor, new Color(0.5f, 0.88f, 1f, 1f), 0.55f); // 暗い背景で灰色に見えないよう青みを足す
-                    int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Abs(delta) / 4f), 1, 24); // 刃1枚ずつに見えないよう細かく重ねる
+                    int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Abs(delta) / 10f), 1, 20); // 10度おきに並べ、剣の影が扇状に1枚ずつ見えるようにする
                     for (int i = 1; i <= n; i++)
                     {
                         float t = i / (float)n;
                         var g = Vector2.Lerp(prevG, r.G, t);
                         float a = prevAng + delta * t;
                         var pos = p.Pos + new Vector2(g.x * face, g.y);
-                        var c = new Color(col.r, col.g, col.b, col.a * (heavy ? 0.26f : 0.19f) * (0.35f + 0.65f * t));
+                        var c = new Color(col.r, col.g, col.b, col.a * (heavy ? 0.55f : 0.4f) * (0.35f + 0.65f * t));
                         MockVfx.Ghost(MockArt.BladeGhost, pos, Quaternion.Euler(0f, 0f, face > 0 ? a : -a),
                             new Vector3(face, 1f, 1f), c, heavy ? 0.2f : 0.13f, baseOrder - 1);
                     }

@@ -10,13 +10,15 @@ namespace DeadOrDie.Mock
     /// </summary>
     public sealed class MockFrameSet
     {
-        [Serializable] sealed class Entry { public string id; public string move; public float frame; }
+        [Serializable] sealed class Entry { public string id; public string move; public float frame; public float show = -1f; public float[] grip; }
         [Serializable] sealed class EntryList { public Entry[] items; }
 
         struct Key
         {
             public float Frame;
+            public float Show;    // 絵を見せ始めるフレーム（速い振りで剣の影に遅れないよう、Frame より早いことがある）
             public Sprite Sprite;
+            public Vector2? Grip; // 絵の中で剣を握っている位置（足元原点・右向き）
         }
 
         readonly Dictionary<string, List<Key>> keys = new Dictionary<string, List<Key>>();
@@ -48,7 +50,7 @@ namespace DeadOrDie.Mock
                 else
                 {
                     if (!set.keys.TryGetValue(e.move, out var l)) set.keys[e.move] = l = new List<Key>();
-                    l.Add(new Key { Frame = e.frame, Sprite = sp });
+                    l.Add(new Key { Frame = e.frame, Show = e.show >= 0f ? e.show : e.frame, Sprite = sp, Grip = e.grip != null && e.grip.Length == 2 ? new Vector2(e.grip[0], e.grip[1]) : (Vector2?)null });
                 }
             }
             foreach (var l in set.keys.Values) l.Sort((a, b) => a.Frame.CompareTo(b.Frame));
@@ -64,11 +66,31 @@ namespace DeadOrDie.Mock
             var s = l[0].Sprite;
             foreach (var k in l)
             {
-                if (k.Frame > frame) break;
+                if (k.Show > frame) break;
                 s = k.Sprite;
             }
             return s;
         }
+
+        /// <summary>
+        /// 骨格の握り位置と、絵に描かれた握り位置のずれ。キーの間は補間する。
+        /// poseGrip には「そのフレームでの骨格の握り位置」を返す関数を渡す。握り位置の無い絵では 0。
+        /// </summary>
+        public Vector2 GripOffset(string move, float frame, Func<float, Vector2> poseGrip)
+        {
+            if (!keys.TryGetValue(move, out var l) || l.Count == 0) return Vector2.zero;
+            int i = 0;
+            while (i + 1 < l.Count && l[i + 1].Frame <= frame) i++;
+            var a = Offset(l[i], poseGrip);
+            if (i + 1 >= l.Count || frame <= l[i].Frame) return a;
+            float t = (frame - l[i].Frame) / Mathf.Max(0.0001f, l[i + 1].Frame - l[i].Frame);
+            return Vector2.Lerp(a, Offset(l[i + 1], poseGrip), t);
+        }
+
+        static Vector2 Offset(Key k, Func<float, Vector2> poseGrip) => k.Grip.HasValue ? k.Grip.Value - poseGrip(k.Frame) : Vector2.zero;
+
+        /// <summary>走りの1周のコマ数。</summary>
+        public int RunCount => run.Count;
 
         public Sprite Loco(string name) => loco.TryGetValue(name, out var s) ? s : null;
 

@@ -9,8 +9,9 @@ using UnityEngine;
 namespace DeadOrDie.Mock.EditorTools
 {
     /// <summary>
-    /// Resources/MaidFrames の一枚絵から、技ごとの AnimationClip（60fps のスプライトのコマ送り）と
+    /// Resources/MaidFrames の一枚絵から、種類ごとにまとめた AnimationClip（60fps のスプライトのコマ送り）と
     /// それを並べた AnimatorController を作る。
+    /// 1本のクリップには複数の技が順に並び、各技の先頭に AnimationEvent（MockClipSections.EventName）の目印を置く。
     /// 再生する時刻はゲーム側（60F の技フレーム）が決めるので、遷移は張らずにステートだけを置く。
     /// </summary>
     public static class MockAnimBuilder
@@ -19,8 +20,23 @@ namespace DeadOrDie.Mock.EditorTools
         const string AnimFolder = "Assets/Mock/Resources/MaidAnim";
         const string ControllerPath = AnimFolder + "/Maid.controller";
         const float Fps = 60f;
+        const float StillFrames = 12f; // 1枚絵だけの動き（ジャンプなど）をクリップ上で見せる長さ
 
-        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; }
+        /// <summary>クリップのまとめ方。ここに書いた順でクリップの中に並ぶ。</summary>
+        static readonly (string clip, string[] moves)[] Groups =
+        {
+            ("Maid_Idle", new[] { "Idle" }),
+            ("Maid_Run", new[] { "Run" }),
+            ("Maid_Move", new[] { "Dash", "JumpUp", "Fall" }),
+            ("Maid_Light", new[] { "弱・斬り上げ", "弱・片手薙ぎ", "弱・横一文字" }),
+            ("Maid_Medium", new[] { "中・袈裟斬り", "中・逆袈裟", "中・旋回斬り", "中・薙ぎ払い（締め）", "中・打ち上げ" }),
+            ("Maid_Heavy", new[] { "強・大上段", "強・氷華旋風（締め）", "下強・氷柱昇り" }),
+            ("Maid_Air", new[] { "空中弱・小突き", "空中弱・小振り", "空中中・横振り", "空中中・振り上げ", "空中中・縦回転（締め）", "空中強・断氷" }),
+            ("Maid_Plunge", new[] { "空中中・落下突き", "落下突き・着地", "兜割り・氷墜", "兜割り・氷砕" }),
+            ("Maid_Skill", new[] { "氷結陣" }),
+        };
+
+        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; public float show = -1f; public float Show => show >= 0f ? show : frame; }
         [System.Serializable] sealed class EntryList { public Entry[] items; }
 
         [MenuItem("Dead or Die/Mock/メイドのAnimationを作り直す")]
@@ -30,58 +46,77 @@ namespace DeadOrDie.Mock.EditorTools
             var list = JsonUtility.FromJson<EntryList>("{\"items\":" + json + "}");
             var totals = MoveTotals();
 
-            // 技名ごとにキーをまとめる（出てきた順を保つ）
-            var order = new List<string>();
+            // 技名ごとにキーをまとめる
             var byMove = new Dictionary<string, List<Entry>>();
             foreach (var e in list.items)
             {
-                if (!byMove.TryGetValue(e.move, out var l))
-                {
-                    byMove[e.move] = l = new List<Entry>();
-                    order.Add(e.move);
-                }
+                if (!byMove.TryGetValue(e.move, out var l)) byMove[e.move] = l = new List<Entry>();
                 l.Add(e);
             }
 
             if (!AssetDatabase.IsValidFolder(AnimFolder))
                 AssetDatabase.CreateFolder(Path.GetDirectoryName(AnimFolder).Replace('\\', '/'), Path.GetFileName(AnimFolder));
 
-            var clips = new List<(string state, AnimationClip clip)>();
-            foreach (var move in order)
+            var clips = new List<AnimationClip>();
+            var used = new HashSet<string>();
+            foreach (var (name, moves) in Groups)
             {
-                var keys = byMove[move];
-                keys.Sort((a, b) => a.frame.CompareTo(b.frame));
-                bool loco = keys[0].id.StartsWith("loco_");
-                string file = loco ? (move == "Run" ? "loco_Run" : keys[0].id) : keys[0].id.Split('_')[0];
-                float last = keys[keys.Count - 1].frame;
-                float end = loco
-                    ? (move == "Run" ? keys.Count : keys.Count > 1 ? last + (last - keys[keys.Count - 2].frame) : 1f) // 最後のコマも他と同じ長さだけ見せる
-                    : (totals.TryGetValue(move, out var t) ? Mathf.Max(t, last + 1f) : last + 1f);
-                var clip = WriteClip(AnimFolder + "/" + file + ".anim", keys, end, loop: loco);
-                if (clip != null) clips.Add((move, clip));
+                var sections = new List<(string move, List<Entry> keys, float length)>();
+                foreach (var move in moves)
+                {
+                    if (!byMove.TryGetValue(move, out var keys)) { Debug.LogWarning($"[MockAnimBuilder] {name}: 「{move}」の絵がありません"); continue; }
+                    used.Add(move);
+                    keys.Sort((a, b) => a.frame.CompareTo(b.frame));
+                    sections.Add((move, keys, Length(move, keys, totals)));
+                }
+                var clip = WriteClip(AnimFolder + "/" + name + ".anim", sections, loop: name == "Maid_Idle" || name == "Maid_Run");
+                if (clip != null) clips.Add(clip);
             }
+            foreach (var move in byMove.Keys)
+                if (!used.Contains(move)) Debug.LogWarning($"[MockAnimBuilder] 「{move}」はどのクリップにも入っていません。Groups に足してください");
 
             WriteController(clips);
             AssetDatabase.SaveAssets();
             Debug.Log($"[MockAnimBuilder] AnimationClip {clips.Count} 本と {ControllerPath} を作りました");
         }
 
-        static AnimationClip WriteClip(string path, List<Entry> keys, float endFrame, bool loop)
+        /// <summary>1つの技・動きがクリップの中で占めるフレーム数。</summary>
+        static float Length(string move, List<Entry> keys, Dictionary<string, int> totals)
+        {
+            float last = keys[keys.Count - 1].frame;
+            if (move == "Run") return keys.Count;
+            if (keys[0].id.StartsWith("loco_"))
+                return keys.Count > 1 ? last + (last - keys[keys.Count - 2].frame) : StillFrames; // 最後のコマも他と同じ長さだけ見せる
+            return totals.TryGetValue(move, out var t) ? Mathf.Max(t, last + 1f) : last + 1f;
+        }
+
+        static AnimationClip WriteClip(string path, List<(string move, List<Entry> keys, float length)> sections, bool loop)
         {
             var refs = new List<ObjectReferenceKeyframe>();
+            var marks = new List<AnimationEvent>();
             Sprite last = null;
-            foreach (var k in keys)
+            float start = 0f;
+            foreach (var (move, keys, length) in sections)
             {
-                var sp = AssetDatabase.LoadAssetAtPath<Sprite>(FramesFolder + "/" + k.id + ".png");
-                if (sp == null) { Debug.LogWarning($"[MockAnimBuilder] {k.id}.png がありません"); continue; }
-                refs.Add(new ObjectReferenceKeyframe { time = k.frame / Fps, value = sp });
-                last = sp;
+                marks.Add(new AnimationEvent
+                {
+                    time = start / Fps, functionName = MockClipSections.EventName, stringParameter = move,
+                    messageOptions = SendMessageOptions.DontRequireReceiver
+                });
+                foreach (var k in keys)
+                {
+                    var sp = AssetDatabase.LoadAssetAtPath<Sprite>(FramesFolder + "/" + k.id + ".png");
+                    if (sp == null) { Debug.LogWarning($"[MockAnimBuilder] {k.id}.png がありません"); continue; }
+                    refs.Add(new ObjectReferenceKeyframe { time = (start + k.Show) / Fps, value = sp });
+                    last = sp;
+                }
+                start += length;
             }
             if (last == null) return null;
-            // 最後のコマを技の終わりまで出し続けるための止めキー。
-            // スプライトのキーは最後のキーから1コマ分表示されるので、止めキーは終わりの1コマ手前に置く（クリップの長さ＝技の全体フレーム）
-            if ((endFrame - 1f) / Fps > refs[refs.Count - 1].time + 0.0001f)
-                refs.Add(new ObjectReferenceKeyframe { time = (endFrame - 1f) / Fps, value = last });
+            // 最後のコマをクリップの終わりまで出し続けるための止めキー（途中の技は、次の技の先頭のキーまで表示され続ける）。
+            // スプライトのキーは最後のキーから1コマ分表示されるので、止めキーは終わりの1コマ手前に置く
+            if ((start - 1f) / Fps > refs[refs.Count - 1].time + 0.0001f)
+                refs.Add(new ObjectReferenceKeyframe { time = (start - 1f) / Fps, value = last });
 
             var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
             bool isNew = clip == null;
@@ -93,28 +128,25 @@ namespace DeadOrDie.Mock.EditorTools
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
             settings.loopTime = loop;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
+            AnimationUtility.SetAnimationEvents(clip, marks.ToArray());
             if (isNew) AssetDatabase.CreateAsset(clip, path);
             else EditorUtility.SetDirty(clip);
             return clip;
         }
 
-        static void WriteController(List<(string state, AnimationClip clip)> clips)
+        /// <summary>ステート名はクリップ名と同じにする（MockClipSections がそれを頼りに引く）。</summary>
+        static void WriteController(List<AnimationClip> clips)
         {
             if (AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath) != null)
                 AssetDatabase.DeleteAsset(ControllerPath);
             var ctrl = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
             var sm = ctrl.layers[0].stateMachine;
-            int moveRow = 0, locoRow = 0;
-            foreach (var (state, clip) in clips)
+            for (int i = 0; i < clips.Count; i++)
             {
-                bool loco = clip.name.StartsWith("loco_");
-                var pos = loco
-                    ? new Vector3(-300f, locoRow++ * 60f)
-                    : new Vector3(300f + (moveRow / 12) * 260f, (moveRow++ % 12) * 60f);
-                var s = sm.AddState(state, pos);
-                s.motion = clip;
+                var s = sm.AddState(clips[i].name, new Vector3(300f, i * 60f));
+                s.motion = clips[i];
                 s.writeDefaultValues = false;
-                if (state == "Idle") sm.defaultState = s;
+                if (i == 0) sm.defaultState = s;
             }
             EditorUtility.SetDirty(ctrl);
         }

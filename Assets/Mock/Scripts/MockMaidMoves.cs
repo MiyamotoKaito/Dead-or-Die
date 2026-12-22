@@ -161,7 +161,6 @@ namespace DeadOrDie.Mock
             l1.Impulses.Add(I(1, 3, vx: -1f));
             l1.Impulses.Add(I(4, 6, vx: 10f));
             l1.Impulses.Add(I(7, 9, vx: 0f));
-            Fx(l1, 5, p => MockArc.Slash(p.Pos + new Vector2(0.3f * p.Facing, 1.4f), p.Facing, 1.9f, -150f, 85f));
             l1.Anim = new PoseClip()
                 .K(0, S(-80f, 0.7f, -120f, lean: 10f, tw: -0.4f))
                 .K(1, S(-122f, 0.75f, -148f, lean: 16f, bodyY: -0.1f, ffx: 0.5f, fbx: -0.4f, tw: -0.9f))          // 沈み始める
@@ -173,15 +172,12 @@ namespace DeadOrDie.Mock
                 .K(7, S(93f, 0.92f, 110f, lean: -12f, bodyX: 0.14f, ffx: 0.62f, tw: 1.4f))                        // 行き過ぎる
                 .K(8, S(78f, 0.8f, 120f, lean: -7f, bodyX: 0.12f, ffx: 0.56f, tw: 1.0f))                          // 腕が戻り始める
                 .K(9, S(60f, 0.7f, 125f, lean: -2f, bodyX: 0.1f, ffx: 0.5f, tw: 0.6f));
-            l1.ArcFx = true;
 
             // 弱2・片手薙ぎ：剣を背中に回して溜め、右腕一本で水平に薙ぐ
             var l2 = Light("弱・片手薙ぎ");
             l2.Hits.Add(H(5, 6, 1.5f, 1.0f, 2.4f, 1.2f, 3, 1.5f, 0f, 13, 3, 0.03f, 0, 0f));
             l2.Impulses.Add(I(1, 3, vx: 0f));
             l2.Impulses.Add(I(4, 6, vx: 9f));
-            Fx(l2, 5, p => MockArc.Slash(p.Pos + new Vector2(0.2f * p.Facing, 1.1f), p.Facing, 2.1f, 175f, -45f));
-            l2.ArcFx = true;
             l2.Impulses.Add(I(7, 9, vx: 0f));
             l2.Anim = new PoseClip()
                 .K(0, S(90f, 0.7f, 160f, lean: 0f, two: 0.3f, tw: -0.5f))
@@ -201,8 +197,6 @@ namespace DeadOrDie.Mock
             l3.Impulses.Add(I(1, 3, vx: 0f));
             l3.Impulses.Add(I(4, 6, vx: 11f));
             l3.Impulses.Add(I(7, 9, vx: 0f));
-            Fx(l3, 5, p => MockArc.Slash(p.Pos + new Vector2(0.3f * p.Facing, 1.0f), p.Facing, 2.4f, 185f, -10f, 0.42f));
-            l3.ArcFx = true;
             l3.Anim = new PoseClip()
                 .K(0, S(-58f, 0.88f, -68f, lean: 18f, two: 0.4f, bodyX: 0.06f, ffx: 0.52f, tw: 0.9f))                       // 2撃目の振り終わりから
                 .K(1, S(-100f, 0.85f, -140f, lean: 14f, two: 0.2f, bodyY: -0.06f, ffx: 0.5f, fbx: -0.42f, tw: 0.2f))       // 剣先を足元から後ろへ流す
