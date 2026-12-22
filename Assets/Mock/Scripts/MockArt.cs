@@ -293,7 +293,9 @@ namespace DeadOrDie.Mock
         public static Sprite BladeGhost => Get("bladeghost", () =>
         {
             var c = new MockCanvas(-0.48f, -0.62f, 2.95f, 0.62f);
-            c.Fill(BladeShape, Color.white);
+            // 一枚絵の大剣（長い柄の先に、葉の形をした幅広の刃）の輪郭に合わせる
+            c.Fill(MockCanvas.Poly(V(0.50f, 0.10f), V(0.85f, 0.18f), V(1.20f, 0.25f), V(1.85f, 0.24f), V(2.30f, 0.15f), V(2.68f, 0f),
+                V(2.30f, -0.15f), V(1.85f, -0.24f), V(1.20f, -0.25f), V(0.85f, -0.18f), V(0.50f, -0.10f)), Color.white);
             return c.Build(Color.clear);
         });
 

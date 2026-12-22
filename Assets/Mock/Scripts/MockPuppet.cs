@@ -458,14 +458,14 @@ namespace DeadOrDie.Mock
                 {
                     bool heavy = m.SlashWidth >= 1.5f;
                     var col = Color.Lerp(m.SlashColor, new Color(0.5f, 0.88f, 1f, 1f), 0.55f); // 暗い背景で灰色に見えないよう青みを足す
-                    int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Abs(delta) / 10f), 1, 8);
+                    int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Abs(delta) / 4f), 1, 24); // 刃1枚ずつに見えないよう細かく重ねる
                     for (int i = 1; i <= n; i++)
                     {
                         float t = i / (float)n;
                         var g = Vector2.Lerp(prevG, r.G, t);
                         float a = prevAng + delta * t;
                         var pos = p.Pos + new Vector2(g.x * face, g.y);
-                        var c = new Color(col.r, col.g, col.b, col.a * (heavy ? 0.55f : 0.4f) * (0.35f + 0.65f * t));
+                        var c = new Color(col.r, col.g, col.b, col.a * (heavy ? 0.26f : 0.19f) * (0.35f + 0.65f * t));
                         MockVfx.Ghost(MockArt.BladeGhost, pos, Quaternion.Euler(0f, 0f, face > 0 ? a : -a),
                             new Vector3(face, 1f, 1f), c, heavy ? 0.2f : 0.13f, baseOrder - 1);
                     }
