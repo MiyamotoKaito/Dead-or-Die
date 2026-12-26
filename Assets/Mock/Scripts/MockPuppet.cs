@@ -119,13 +119,21 @@ namespace DeadOrDie.Mock
 
         // 一枚絵モード（AI生成のポーズ絵）。null ならパーツで描く
         MockFrameSet frames;
-        SpriteRenderer frame;
+        SpriteRenderer frame, frameGlow; // frameGlow は絵ごとの光（剣の発光）を重ねる
+        static Material glowMaterial;
         // 一枚絵のコマ送りは AnimatorController の AnimationClip で流す。
         // 時計はゲームの技フレーム（60F）が持つので、Animator は自分では進めず、毎回その時刻を指定して評価する
         Animator animator;
         MockClipSections sections; // まとめたクリップの中で、各技がどこにあるか
         readonly HashSet<string> missingStates = new HashSet<string>();
         public bool UsingFrames => frames != null;
+        /// <summary>いま出ている一枚絵。演出が、同じ絵を重ねて効果をかけるのに使う。</summary>
+        public SpriteRenderer Picture => UsingFrames ? frame : null;
+        /// <summary>一枚絵を出すか隠すか（演出が、主人公のいない画面を写し取る間だけ隠す）。</summary>
+        public void ShowPicture(bool on)
+        {
+            if (UsingFrames) frame.enabled = frameGlow.enabled = on;
+        }
         public bool UsingAnimator => animator != null && animator.runtimeAnimatorController != null;
 
         Pose shown, blendFrom;
@@ -133,7 +141,7 @@ namespace DeadOrDie.Mock
         object source;
         bool hasShown;
         float idleTime; // 待機に入ってからの秒数（待機クリップのループ再生に使う）
-        const float RunPhasePerUnit = 2.8f; // 1ユニット進むごとに脚の周期を進める量（走りの速さ 7.5 で1周 約0.3秒）
+        const float RunPhasePerUnit = 1.5708f; // 1ユニット進むごとに脚の周期を進める量（走りの速さ 7.5 で1周 約0.42秒。足が地面を滑らない歩幅に合わせてある）
         float runPhase, skirtSway, skirtVel, hairSway, hairVel, glowAlpha;
 
         Vector2 prevG;
@@ -181,6 +189,13 @@ namespace DeadOrDie.Mock
             frames = set;
             if (frame == null) frame = MockSprites.Create("Frame", root, null, Color.white, baseOrder + 11);
             frame.enabled = set != null;
+            if (frameGlow == null)
+            {
+                frameGlow = MockSprites.Create("FrameGlow", frame.transform, null, Color.white, baseOrder + 12);
+                if (glowMaterial == null) glowMaterial = new Material(Resources.Load<Shader>("MockGlow"));
+                frameGlow.sharedMaterial = glowMaterial;
+            }
+            frameGlow.enabled = set != null;
             if (animator == null) animator = frame.gameObject.AddComponent<Animator>();
             animator.runtimeAnimatorController = set?.Controller;
             animator.enabled = false; // Update(0) で手動評価する
@@ -198,6 +213,9 @@ namespace DeadOrDie.Mock
             if (m != null && m.Anim != null) return (m.Name, (p.MoveFrame + eps) / fps);
             if (p.IsDashing) return ("Dash", 0f);
             if (!p.Grounded) return (p.Vel.y > 0f ? "JumpUp" : "Fall", 0f);
+            if (p.IsSkidding) return ("Skid", (p.SkidFrame + eps) / fps);
+            if (p.IsLanding) return ("Land", (p.LandFrame + eps) / fps);
+            if (p.ReturnMove != null) return (p.ReturnMove.ReturnName, (p.ReturnFrame + eps) / fps);
             if (Mathf.Abs(p.Vel.x) < 0.3f) return ("Idle", idleTime);
             // 走りの1周（0..2π）を、1コマ1フレームで並べたループクリップの時刻に直す
             return ("Run", Mathf.Repeat(runPhase, Mathf.PI * 2f) / (Mathf.PI * 2f) * frames.RunCount / fps + eps / fps);
@@ -224,6 +242,9 @@ namespace DeadOrDie.Mock
             if (m != null && m.Anim != null) return frames.ForMove(m.Name, p.MoveFrame);
             if (p.IsDashing) return frames.Loco("Dash");
             if (!p.Grounded) return frames.Loco(p.Vel.y > 0f ? "JumpUp" : "Fall");
+            if (p.IsSkidding) return frames.ForMove("Skid", p.SkidFrame);
+            if (p.IsLanding) return frames.ForMove("Land", p.LandFrame);
+            if (p.ReturnMove != null) return frames.ForMove(p.ReturnMove.ReturnName, p.ReturnFrame);
             if (Mathf.Abs(p.Vel.x) < 0.3f) return frames.Loco("Idle");
             return frames.Run(runPhase);
         }
@@ -253,7 +274,7 @@ namespace DeadOrDie.Mock
 
         public void Render(MockPlayer p, float dt)
         {
-            bool idling = p.CurrentMove == null && !p.IsDashing && p.Grounded && Mathf.Abs(p.Vel.x) < 0.3f;
+            bool idling = p.CurrentMove == null && !p.IsDashing && !p.IsSkidding && !p.IsLanding && p.ReturnMove == null && p.Grounded && Mathf.Abs(p.Vel.x) < 0.3f;
             idleTime = idling ? idleTime + dt : 0f;
             var target = Target(p, dt);
             object src = p.CurrentMove != null && p.CurrentMove.Anim != null ? p.CurrentMove : Loco;
@@ -298,17 +319,20 @@ namespace DeadOrDie.Mock
                     var picked = PickFrame(p);
                     if (picked != null) frame.sprite = picked;
                 }
+                frameGlow.sprite = frames.GlowFor(frame.sprite);
                 // 絵には向きの反転が描き込み済みなので、体の向きだけで左右を決める
-                frame.transform.localPosition = Vector3.zero;
-                frame.transform.localRotation = Quaternion.identity;
-                frame.transform.localScale = new Vector3(Mathf.Sign(root.localScale.x) * p.Facing, 1f, 1f);
+                float side = Mathf.Sign(root.localScale.x) * p.Facing;
+                var sway = p.CurrentMove != null ? p.CurrentMove.SwayAt(p.MoveFrame) : Vector2.zero;
+                frame.transform.localPosition = new Vector3(sway.y * side, 0f, 0f);
+                frame.transform.localRotation = Quaternion.Euler(0f, 0f, sway.x * side);
+                frame.transform.localScale = new Vector3(side, 1f, 1f);
             }
 
             // 溜め中は剣が冷たく光る
             bool charging = p.CurrentMove != null && p.MoveFrame <= p.CurrentMove.ChargeUntil;
             glowAlpha = Mathf.MoveTowards(glowAlpha, charging ? 1f : 0f, dt * (charging ? 10f : 4f));
             float pulse = 0.6f + 0.4f * Mathf.Sin(Time.time * 32f);
-            glow.color = new Color(0.55f, 0.92f, 1f, 0.6f * glowAlpha * pulse);
+            glow.color = new Color(0.55f, 0.92f, 1f, frames != null ? 0f : 0.6f * glowAlpha * pulse); // 絵で描くキャラは、剣の光も絵の側（frameGlow）にある
             sword.color = Color.Lerp(Color.white, new Color(0.75f, 1f, 1f), glowAlpha * pulse);
             if (frame != null) frame.color = Color.Lerp(Color.white, new Color(0.85f, 1f, 1f), glowAlpha * pulse * 0.5f);
         }
@@ -426,7 +450,7 @@ namespace DeadOrDie.Mock
         {
             var m = p.CurrentMove;
             bool swing = false;
-            if (m != null && m.Anim != null && !m.ArcFx)
+            if (m != null && m.Anim != null && !(m.ArcFx && MockIceFx.Enabled))
                 foreach (var h in m.Hits)
                     if (p.MoveFrame >= h.Start - 2 && p.MoveFrame <= h.End + 1) swing = true;
             if (!swing)

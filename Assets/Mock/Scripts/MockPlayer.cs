@@ -19,6 +19,13 @@ namespace DeadOrDie.Mock
         readonly HashSet<int> hitKeys = new HashSet<int>();
 
         int dashFrame;
+        const int SkidTotal = 26; // 滑り始めから待機の絵に戻るまで（操作はいつでも割り込める）
+        int skidFrame = -1;       // かかとで滑って止まっている間のフレーム（-1 = 滑っていない）
+        const int LandTotal = 15; // 着地で沈み込んでから待機の絵に戻るまで（操作はいつでも割り込める）
+        int landFrame = -1;       // 着地で沈み込んでいる間のフレーム（-1 = 沈み込んでいない）
+        MockMove returnMove;      // 出し切った技。待機の姿勢に戻る絵を見せている間だけ入る
+        int returnFrame;          // 戻り始めてからのフレーム
+        bool dashJump;            // ダッシュから跳んだ（着地まで勢いを残す）
         int airJumpsLeft;
         int airDashesLeft;
         public int SkillCooldown { get; private set; }
@@ -33,6 +40,13 @@ namespace DeadOrDie.Mock
         public MockCharacter Character { get; private set; }
         public Color SparkColor => Character != null ? Character.SparkColor : new Color(1f, 0.95f, 0.7f);
         public bool IsDashing => state == State.Dash;
+        public bool IsSkidding => state == State.Neutral && skidFrame >= 0;
+        public int SkidFrame => skidFrame;
+        public bool IsLanding => state == State.Neutral && landFrame >= 0;
+        public int LandFrame => landFrame;
+        /// <summary>出し切ったあと、待機の姿勢に戻る絵を見せている技（null = 見せていない）。</summary>
+        public MockMove ReturnMove => state == State.Neutral ? returnMove : null;
+        public int ReturnFrame => returnFrame;
         public Vector2 ViewScale => VisualScale;
 
         public bool IsActing => state != State.Neutral;
@@ -91,16 +105,61 @@ namespace DeadOrDie.Mock
         {
             if (TryStartFromNeutral()) return;
 
+            TickSkid();
+            TickLanding();
+            TickReturn();
             float target = Input.MoveX * World.RunSpeed;
             float accel = Grounded ? World.GroundAccel : World.AirAccel;
+            if (IsSkidding) accel = World.SkidFriction;
+            else if (!Grounded && dashJump && Input.MoveX == 0f) accel = 0f; // ダッシュジャンプは入力を離しても勢いのまま飛ぶ
             Vel.x = Mathf.MoveTowards(Vel.x, target, accel * MockWorld.Dt);
             if (Input.MoveX != 0f) Facing = Input.MoveX > 0 ? 1 : -1;
 
             if (Integrate(1f)) OnLand();
         }
 
+        /// <summary>
+        /// 走り・ダッシュ・ダッシュジャンプの着地で勢いが残ったまま入力が無いとき、かかとを立てて滑って止まる。
+        /// 移動を入れるとその場で終わり、攻撃・ジャンプ・ダッシュはいつでも出せる。
+        /// </summary>
+        void TickSkid()
+        {
+            if (!Grounded || Input.MoveX != 0f)
+            {
+                skidFrame = -1;
+                return;
+            }
+            if (skidFrame < 0)
+            {
+                if (Vel.x * Facing < World.SkidMinSpeed) return;
+                skidFrame = 0;
+            }
+            else if (++skidFrame >= SkidTotal)
+            {
+                skidFrame = -1;
+                return;
+            }
+            float speed = Mathf.Abs(Vel.x);
+            if (speed > 1f) MockVfx.SkidDust(Pos, Facing, speed / World.RunSpeed, skidFrame);
+        }
+
+        /// <summary>着地の沈み込みを進める。見た目だけの動きで、移動を入れるとその場で終わり、攻撃・ジャンプ・ダッシュはいつでも出せる。</summary>
+        void TickLanding()
+        {
+            if (landFrame < 0) return;
+            if (!Grounded || Input.MoveX != 0f || ++landFrame >= LandTotal) landFrame = -1;
+        }
+
+        /// <summary>技のあとの引き戻しを進める。見た目だけの動きで、移動を入れるとその場で終わり、攻撃・ジャンプ・ダッシュはいつでも出せる。</summary>
+        void TickReturn()
+        {
+            if (returnMove == null) return;
+            if (!Grounded || Input.MoveX != 0f || ++returnFrame >= returnMove.ReturnTotal) returnMove = null;
+        }
+
         bool TryStartFromNeutral()
         {
+            if (TrySuper(Input.BufferFrames)) return true;
             if (TrySkill()) return true;
             if (TryDash()) return true;
             if (TryAttackFrom(Grounded ? Moves.GroundIdle : Moves.AirIdle)) return true;
@@ -125,33 +184,45 @@ namespace DeadOrDie.Mock
             }
             if (!vxSet) Vel.x = Mathf.MoveTowards(Vel.x, 0f, (Grounded ? 60f : 15f) * MockWorld.Dt);
 
-            // キャンセル（優先度：スキル > ダッシュ > コンボ > ジャンプ）
+            // キャンセル（優先度：必殺技 > スキル > ダッシュ > コンボ > ジャンプ）
+            // 必殺技は、攻撃ボタンが少し早くて普通の攻撃が出てしまったときも、出だしの数フレームだけ取り消して出せる
+            if (m != Moves.Super && (MoveFrame <= SuperKaraFrames ? TrySuper(SuperKaraFrames) : MoveFrame >= m.SkillCancelFrom && TrySuper(Input.BufferFrames))) return;
             if (MoveFrame >= m.SkillCancelFrom && TrySkill()) return;
             if (MoveFrame >= m.DashCancelFrom && TryDash()) return;
             if (MoveFrame >= m.ComboFrom && MoveFrame <= m.ComboTo && TryAttackFrom(m)) return;
             if (MoveFrame >= m.JumpCancelFrom && hitThisMove && TryJump()) return;
 
-            bool landed = Integrate(m.GravityScale);
+            // 地上では、無重力の技でも足を床に着けておく（浮いた扱いになると、技の終わりに落下と着地の絵が出てしまう）
+            bool landed = Integrate(Grounded && Vel.y <= 0f ? 1f : m.GravityScale);
 
             if (m.Air && Grounded && MoveFrame > 1)
             {
+                if (m.LandMove == null) EnterNeutral(); // 待機に戻る着地だけ、沈み込みや滑りの絵につなぐ
                 OnLand();
                 if (m.LandMove != null) StartMove(m.LandMove);
-                else EnterNeutral();
                 return;
             }
             if (landed && MoveFrame >= m.LandCheckFrom)
             {
-                OnLand();
                 EnterNeutral();
+                OnLand();
                 return;
             }
             if (MoveFrame >= m.Total)
             {
                 // 一連の動作は、出し切ったら向きを保ったまま次の技へ自動で移る
                 if (m.FollowUp != null) StartMove(m.FollowUp, keepFacing: true);
-                else EnterNeutral();
+                else EndMove(m);
             }
+        }
+
+        /// <summary>技を最後まで出し切った。戻りの絵がある技は、操作を受け付けたまま構え直す動きを見せる。</summary>
+        void EndMove(MockMove m)
+        {
+            EnterNeutral();
+            if (m.ReturnTotal <= 0 || !Grounded) return;
+            returnMove = m;
+            returnFrame = 0;
         }
 
         void StartMove(MockMove m, bool keepFacing = false)
@@ -223,16 +294,21 @@ namespace DeadOrDie.Mock
 
             if (dashFrame % 2 == 0)
             {
-                if (Puppet != null) Puppet.Afterimage(new Color(0.55f, 0.85f, 1f, 0.4f));
+                if (Puppet != null) Puppet.Afterimage(new Color(1f, 0.6f, 0.82f, 0.35f));
                 else MockVfx.Afterimage(Pos, Size, new Color(0.3f, 0.75f, 1f, 0.5f));
             }
 
+            if (TrySuper(Input.BufferFrames)) return;
             if (dashFrame >= 4 && TryAttackFrom(Grounded ? Moves.GroundDash : Moves.AirDash)) return;
             if (dashFrame >= 4 && TrySkill()) return;
             if (dashFrame >= 4 && TryJump()) return;
 
             if (Integrate(air && dashFrame <= World.DashFrames ? 0f : 1f)) OnLand();
-            if (dashFrame >= World.DashTotal) EnterNeutral();
+            if (dashFrame >= World.DashTotal)
+            {
+                EnterNeutral();
+                TickSkid();
+            }
         }
 
         // ---------------- Jump / Skill ----------------
@@ -241,14 +317,31 @@ namespace DeadOrDie.Mock
             if (!Input.Has(MockButton.Jump)) return false;
             if (!Grounded && airJumpsLeft <= 0) return false;
             Input.Consume(MockButton.Jump);
+            dashJump = state == State.Dash;
             if (!Grounded) airJumpsLeft--;
             Vel.y = World.JumpSpeed;
-            Vel.x = Input.MoveX * World.RunSpeed;
+            Vel.x = (dashJump && Input.MoveX == 0f ? Facing : Input.MoveX) * World.RunSpeed;
             if (Input.MoveX != 0f) Facing = Input.MoveX > 0 ? 1 : -1;
             Grounded = false;
             Squash(0.75f, 1.3f);
             EnterNeutral();
             Integrate(1f);
+            return true;
+        }
+
+        const int SuperKaraFrames = 5;
+
+        /// <summary>真空波動拳コマンド（↓↘→↓↘→）＋中か強で必殺技。コマンドの向きへ出る。地上だけ。</summary>
+        bool TrySuper(int within)
+        {
+            if (Moves.Super == null || !Grounded) return false;
+            int side = Input.SuperCommand(within);
+            if (side == 0) return false;
+            Input.ClearCommand();
+            Input.Consume(MockButton.Medium);
+            Input.Consume(MockButton.Heavy);
+            Facing = side;
+            StartMove(Moves.Super, keepFacing: true);
             return true;
         }
 
@@ -265,9 +358,21 @@ namespace DeadOrDie.Mock
         {
             state = State.Neutral;
             CurrentMove = null;
+            skidFrame = -1;
+            landFrame = -1;
+            returnMove = null;
         }
 
-        void OnLand() => Squash(1.25f, 0.8f);
+        /// <summary>空中から地面に着いた瞬間。勢いが残っていれば滑って止まり、入力が無ければその場で沈み込む。</summary>
+        void OnLand()
+        {
+            dashJump = false;
+            if (state == State.Neutral) TickSkid(); // 走りの絵を挟まず、着地したフレームから滑り始める
+            landFrame = state == State.Neutral && !IsSkidding && Input.MoveX == 0f ? 0 : -1;
+            // しゃがんだ絵が出るときは、つぶすのを軽くする（絵の無い仮のキャラは、つぶれだけで着地を見せる）
+            if (IsLanding && Puppet != null && Puppet.UsingFrames) Squash(1.08f, 0.94f);
+            else Squash(1.25f, 0.8f);
+        }
 
         // ---------------- 攻撃判定 ----------------
         /// <summary>今フレームで有効な攻撃判定を列挙する（ワールド座標）。</summary>

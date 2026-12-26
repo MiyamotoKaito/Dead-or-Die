@@ -38,6 +38,10 @@ namespace DeadOrDie.Mock
     {
         public string Name;
         public int Total;
+        public int ReturnTotal;               // 出し切ったあと、剣を引き戻して待機の姿勢に戻る絵を見せるフレーム数（0 = なし。操作はいつでも割り込める）
+        string returnName;
+        /// <summary>戻りの絵を並べた区間の名前（frames.json の move）。</summary>
+        public string ReturnName => returnName ??= Name + "・戻り";
         public bool Air;                      // 空中技（着地で終了）
         public float GravityScale = 1f;
         public readonly List<HitWindow> Hits = new List<HitWindow>();
@@ -53,8 +57,21 @@ namespace DeadOrDie.Mock
         public int ChargeUntil;                     // このフレームまで「溜め」の見た目にする
         public Color SlashColor = new Color(0.75f, 0.95f, 1f, 0.95f);
         public float SlashWidth = 1f;
+        public bool Sakura;                         // 桜色の大剣を持つ新しい絵の技（斬撃とヒットの光を桜色にする）
         public bool ArcFx;                          // 三日月の斬撃を出す技（刃の残像は並べない）               // 斬撃エフェクトの太さの倍率
         public PoseClip Anim;                        // 体の動き（パーツで描くキャラ用）
+        readonly List<Vector3> sway = new List<Vector3>(); // x=フレーム, y=傾き（+で後ろへ反る）, z=前後のずれ
+        /// <summary>一枚絵の体をコマの間もなめらかに揺らす。止めの間も動き続けるので、静止画に見えない。</summary>
+        public MockMove Sway(float frame, float tilt, float x = 0f) { sway.Add(new Vector3(frame, tilt, x)); return this; }
+        public Vector2 SwayAt(float frame)
+        {
+            if (sway.Count == 0) return Vector2.zero;
+            int i = 0;
+            while (i + 1 < sway.Count && sway[i + 1].x <= frame) i++;
+            if (i + 1 >= sway.Count) return new Vector2(sway[i].y, sway[i].z);
+            float t = Mathf.SmoothStep(0f, 1f, (frame - sway[i].x) / (sway[i + 1].x - sway[i].x));
+            return Vector2.Lerp(new Vector2(sway[i].y, sway[i].z), new Vector2(sway[i + 1].y, sway[i + 1].z), t);
+        }
         public readonly List<MoveEvent> Events = new List<MoveEvent>(); // 特定フレームで出す演出
     }
 
@@ -74,6 +91,7 @@ namespace DeadOrDie.Mock
         public readonly MockMove GroundDash = new MockMove { Name = "(地上ダッシュ)" };
         public readonly MockMove AirDash = new MockMove { Name = "(空中ダッシュ)" };
         public MockMove Skill;
+        public MockMove Super; // コマンド（↓↘→↓↘→＋攻撃）で出す必殺技。演出は MockSuper
 
         readonly Dictionary<MockMove, Dictionary<(AttackButton, AttackDir), MockMove>> edges =
             new Dictionary<MockMove, Dictionary<(AttackButton, AttackDir), MockMove>>();

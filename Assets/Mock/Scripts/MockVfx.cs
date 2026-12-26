@@ -74,11 +74,12 @@ namespace DeadOrDie.Mock
             Spawn(sprite, pos, rot, scale, endScale, color, life, order);
 
         /// <summary>
-        /// 大剣が地面を叩いた衝撃。土ぼこりが左右に吹き、火花が跳ね、画面が揺れる。power は 0.5〜1.5 くらい。
+        /// 大剣が地面を叩いた衝撃。土ぼこりが左右に吹き、火花が跳ね、画面が揺れる。power は 0.5〜1.5 くらい。sakura=光に照らされた桜色。
         /// </summary>
-        public static void GroundImpact(MockWorld world, Vector2 pos, float power)
+        public static void GroundImpact(MockWorld world, Vector2 pos, float power, bool sakura = false)
         {
-            var dust = new Color(0.72f, 0.74f, 0.8f, 0.55f);
+            var dust = sakura ? new Color(0.95f, 0.62f, 0.82f, 0.38f) : new Color(0.72f, 0.74f, 0.8f, 0.55f);
+            var spark = sakura ? new Color(1f, 0.80f, 0.92f) : new Color(1f, 0.9f, 0.6f);
             int n = Mathf.RoundToInt(10 * power);
             for (int i = 0; i < n; i++)
             {
@@ -92,7 +93,7 @@ namespace DeadOrDie.Mock
             for (int i = 0; i < Mathf.RoundToInt(6 * power); i++)
             {
                 float a = Random.Range(25f, 155f);
-                var v = Spawn(pos, new Vector3(0.35f, 0.05f, 1f), new Vector3(0.05f, 0.02f, 1f), a, new Color(1f, 0.9f, 0.6f), Random.Range(0.15f, 0.3f), 32);
+                var v = Spawn(pos, new Vector3(0.35f, 0.05f, 1f), new Vector3(0.05f, 0.02f, 1f), a, spark, Random.Range(0.15f, 0.3f), 32);
                 v.velocity = Quaternion.Euler(0f, 0f, a) * Vector2.right * Random.Range(5f, 10f);
                 v.gravity = 30f;
             }
@@ -105,14 +106,37 @@ namespace DeadOrDie.Mock
             }
         }
 
+        /// <summary>かかとで滑っているときの摩擦。前に出したかかとから火花が後ろへ飛び、土ぼこりが尾を引く。strength は 0〜1。</summary>
+        public static void SkidDust(Vector2 pos, int dir, float strength, int frame)
+        {
+            strength = Mathf.Clamp01(strength);
+            var heel = pos + new Vector2(dir * 0.7f, 0.05f);
+            if (frame % 2 == 0)
+            {
+                float s = Random.Range(0.2f, 0.38f) * (0.5f + 0.5f * strength);
+                var v = Spawn(MockArt.Glow, heel, Quaternion.identity, new Vector3(s, s * 0.7f, 1f), new Vector3(s * 3f, s * 2f, 1f),
+                    new Color(0.72f, 0.74f, 0.8f, 0.5f), Random.Range(0.3f, 0.5f), 28);
+                v.velocity = new Vector2(-dir * Random.Range(0.5f, 2f), Random.Range(0.4f, 1.4f));
+                v.gravity = -1f;
+            }
+            int sparks = strength > 0.4f ? 2 : 1;
+            for (int i = 0; i < sparks; i++)
+            {
+                float a = dir > 0 ? Random.Range(140f, 172f) : Random.Range(8f, 40f);
+                var v = Spawn(heel, new Vector3(0.3f, 0.045f, 1f), new Vector3(0.05f, 0.02f, 1f), a, new Color(1f, 0.72f, 0.86f), Random.Range(0.12f, 0.25f), 32);
+                v.velocity = Quaternion.Euler(0f, 0f, a) * Vector2.right * Random.Range(4f, 9f) * (0.5f + 0.5f * strength);
+                v.gravity = 25f;
+            }
+        }
+
         /// <summary>氷のかけら。重力で落ちながら回って消える。</summary>
-        public static void IceShards(Vector2 pos, int count, float speed = 7f)
+        public static void IceShards(Vector2 pos, int count, float speed = 7f, bool sakura = false)
         {
             for (int i = 0; i < count; i++)
             {
                 float a = Random.Range(20f, 160f);
                 float s = Random.Range(0.08f, 0.2f);
-                var col = Color.Lerp(MockArt.IceMid, Color.white, Random.value * 0.6f);
+                var col = Color.Lerp(sakura ? new Color(1f, 0.55f, 0.8f) : MockArt.IceMid, Color.white, Random.value * 0.6f);
                 var v = Spawn(MockArt.Diamond, pos, Quaternion.Euler(0f, 0f, Random.Range(0f, 90f)),
                     new Vector3(s, s * 1.6f, 1f), new Vector3(s * 0.4f, s * 0.6f, 1f), col, Random.Range(0.3f, 0.55f), 32);
                 v.velocity = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad)) * Random.Range(speed * 0.5f, speed);

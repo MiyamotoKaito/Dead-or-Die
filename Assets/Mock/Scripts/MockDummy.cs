@@ -8,14 +8,19 @@ namespace DeadOrDie.Mock
         public enum State { Idle, Hitstun, Air, Knockdown, GetUp }
 
         public int Id;
+        public float Shade = 1f; // 必殺技の暗転で体を沈める（1=そのまま）
+        public bool Inked;       // 必殺技で画面が白く飛ぶ瞬間は、覆う白より手前に黒い影絵で出す
+        int baseOrder;
         public State Current { get; private set; }
         int timer;
         bool bounced;
         int flash;
+        float iceTime; // 氷のノイズをかぶせている残り時間
         Vector2 home;
 
         static readonly Color IdleColor = new Color(0.9f, 0.35f, 0.35f);
         static readonly Color HurtColor = new Color(1f, 0.6f, 0.3f);
+        static readonly Color IceColor = new Color(0.10f, 0.22f, 0.45f);
         static readonly Color DownColor = new Color(0.5f, 0.4f, 0.4f);
 
         public bool CanBeHit => Current != State.Knockdown && Current != State.GetUp;
@@ -24,6 +29,7 @@ namespace DeadOrDie.Mock
         public override void Init(MockWorld world, Vector2 pos, Color color, int order)
         {
             base.Init(world, pos, color, order);
+            baseOrder = order;
             home = pos;
         }
 
@@ -66,6 +72,9 @@ namespace DeadOrDie.Mock
             timer = h.Hitstun;
             Squash(0.8f, 1.15f);
         }
+
+        /// <summary>体を暗い青にして、上に重ねる氷のノイズを見せる。</summary>
+        public void Ice(float frames) => iceTime = frames / 60f;
 
         public void Tick()
         {
@@ -133,10 +142,15 @@ namespace DeadOrDie.Mock
         {
             base.SyncView();
             if (flash > 0 && Hitstop > 0) Body.color = Color.white;
+            else if (iceTime > 0f) Body.color = IceColor;
             else if (Current == State.Knockdown || Current == State.GetUp) Body.color = DownColor;
             else if (InCombo) Body.color = HurtColor;
             else Body.color = IdleColor;
+            if (Shade < 1f) Body.color = new Color(Body.color.r * Shade, Body.color.g * Shade, Body.color.b * Shade, Body.color.a);
+            if (Inked) Body.color = MockSuper.InkBlack;
+            Body.sortingOrder = Inked ? MockSuper.InkOrder : baseOrder;
             if (Hitstop <= 0 && flash > 0) flash--;
+            if (iceTime > 0f) iceTime -= Time.deltaTime;
 
             // ダウン中は横倒しに見せる
             if (Current == State.Knockdown)

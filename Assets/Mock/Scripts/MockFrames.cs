@@ -24,6 +24,7 @@ namespace DeadOrDie.Mock
         readonly Dictionary<string, List<Key>> keys = new Dictionary<string, List<Key>>();
         readonly Dictionary<string, Sprite> loco = new Dictionary<string, Sprite>();
         readonly List<Sprite> run = new List<Sprite>();
+        readonly Dictionary<Sprite, Sprite> glows = new Dictionary<Sprite, Sprite>(); // 絵 → その絵に重ねる光
 
         public int Count { get; private set; }
 
@@ -42,6 +43,8 @@ namespace DeadOrDie.Mock
                 var sp = Resources.Load<Sprite>(folder + "/" + e.id);
                 if (sp == null) continue;
                 set.Count++;
+                var glow = Resources.Load<Sprite>(folder + "/" + e.id + "_glow");
+                if (glow != null) set.glows[sp] = glow;
                 if (e.id.StartsWith("loco_Run")) runs[e.frame] = sp;
                 else if (e.id.StartsWith("loco_"))
                 {
@@ -91,6 +94,9 @@ namespace DeadOrDie.Mock
 
         /// <summary>走りの1周のコマ数。</summary>
         public int RunCount => run.Count;
+
+        /// <summary>絵に重ねる光（剣の発光など）。無い絵では null。</summary>
+        public Sprite GlowFor(Sprite sprite) => sprite != null && glows.TryGetValue(sprite, out var s) ? s : null;
 
         public Sprite Loco(string name) => loco.TryGetValue(name, out var s) ? s : null;
 

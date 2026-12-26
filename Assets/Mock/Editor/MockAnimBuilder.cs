@@ -27,16 +27,18 @@ namespace DeadOrDie.Mock.EditorTools
         {
             ("Maid_Idle", new[] { "Idle" }),
             ("Maid_Run", new[] { "Run" }),
-            ("Maid_Move", new[] { "Dash", "JumpUp", "Fall" }),
+            ("Maid_Move", new[] { "Dash", "JumpUp", "Fall", "Skid", "Land" }),
             ("Maid_Light", new[] { "弱・斬り上げ", "弱・片手薙ぎ", "弱・横一文字" }),
-            ("Maid_Medium", new[] { "中・袈裟斬り", "中・逆袈裟", "中・旋回斬り", "中・薙ぎ払い（締め）", "中・打ち上げ" }),
+            ("Maid_Medium", new[] { "中・袈裟斬り", "中・袈裟斬り・戻り", "中・踏み込み薙ぎ", "中・旋回斬り上げ", "中・跳び縦回転（締め）", "中・打ち上げ",
+                "中・逆袈裟", "中・薙ぎ払い（締め）", "中・予備の絵" }),
             ("Maid_Heavy", new[] { "強・大上段", "強・氷華旋風（締め）", "下強・氷柱昇り" }),
             ("Maid_Air", new[] { "空中弱・小突き", "空中弱・小振り", "空中中・横振り", "空中中・振り上げ", "空中中・縦回転（締め）", "空中強・断氷" }),
             ("Maid_Plunge", new[] { "空中中・落下突き", "落下突き・着地", "兜割り・氷墜", "兜割り・氷砕" }),
             ("Maid_Skill", new[] { "氷結陣" }),
+            ("Maid_Super", new[] { "必殺技" }),
         };
 
-        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; public float show = -1f; public float Show => show >= 0f ? show : frame; }
+        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; public float show = -1f; public float hold; public float Show => show >= 0f ? show : frame; }
         [System.Serializable] sealed class EntryList { public Entry[] items; }
 
         [MenuItem("Dead or Die/Mock/メイドのAnimationを作り直す")]
@@ -85,6 +87,7 @@ namespace DeadOrDie.Mock.EditorTools
         {
             float last = keys[keys.Count - 1].frame;
             if (move == "Run") return keys.Count;
+            if (keys[keys.Count - 1].hold > 0f) return last + keys[keys.Count - 1].hold; // コマごとに長さが違う動きは、最後のコマの長さを書いておく
             if (keys[0].id.StartsWith("loco_"))
                 return keys.Count > 1 ? last + (last - keys[keys.Count - 2].frame) : StillFrames; // 最後のコマも他と同じ長さだけ見せる
             return totals.TryGetValue(move, out var t) ? Mathf.Max(t, last + 1f) : last + 1f;
@@ -161,6 +164,7 @@ namespace DeadOrDie.Mock.EditorTools
                 if (m != null && !string.IsNullOrEmpty(m.Name) && m.Total > 0) result[m.Name] = m.Total;
             }
             Add(set.Skill);
+            Add(set.Super);
             var edges = typeof(MockMoveSet).GetField("edges", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(set) as IDictionary;
             if (edges != null)
                 foreach (DictionaryEntry e in edges)

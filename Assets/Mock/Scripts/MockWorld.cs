@@ -50,6 +50,8 @@ namespace DeadOrDie.Mock
         public float DashSpeed = 18f;
         public int DashFrames = 9;
         public int DashTotal = 15;
+        [Tooltip("かかとで滑って止まるときの減速。小さいほど長く滑る")] public float SkidFriction = 30f;
+        [Tooltip("この速さ以上で入力を離すと滑って止まる")] public float SkidMinSpeed = 7f;
         public int AirDashes = 1;
 
         [Header("戦闘の手触り")]
@@ -71,6 +73,9 @@ namespace DeadOrDie.Mock
         public MockPlayer Player { get; private set; }
         readonly List<MockDummy> dummies = new List<MockDummy>();
         readonly MockInput input = new MockInput();
+        public IReadOnlyList<MockDummy> Dummies => dummies;
+        /// <summary>必殺技の演出（出していない間は何もしない）。</summary>
+        public MockSuper Super { get; private set; }
 
         readonly MockCharacter[] characters =
         {
@@ -101,11 +106,9 @@ namespace DeadOrDie.Mock
             if (cam != null)
             {
                 cam.orthographicSize = CameraSize;
-                cam.backgroundColor = new Color(0.08f, 0.09f, 0.13f);
+                cam.backgroundColor = SkyColor;
                 cam.clearFlags = CameraClearFlags.SolidColor;
-                // モックでは色をそのまま見たいのでポストプロセスを切る
-                var camData = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
-                if (camData != null) camData.renderPostProcessing = false;
+                MockIceFx.ApplyBloom(cam); // 新しい演出のときだけ発光（ポストプロセス）を使う
             }
 
             BuildStage();
@@ -125,6 +128,9 @@ namespace DeadOrDie.Mock
                 d.Init(this, pos, new Color(0.9f, 0.35f, 0.35f), 10);
                 dummies.Add(d);
             }
+
+            Super = gameObject.AddComponent<MockSuper>();
+            Super.Init(this, cam);
 
             debugRoot = new GameObject("MockDebugBoxes").transform;
             if (cam != null) camBase = new Vector3(Player.Pos.x, CameraFloorY, cam.transform.position.z);
@@ -146,6 +152,21 @@ namespace DeadOrDie.Mock
             var sr = MockSprites.CreateBox(oneWay ? "Platform" : "Solid", transform, color, oneWay ? 0 : 35); // 床と壁はキャラより手前（地面に刺した剣が床で隠れる）
             sr.transform.position = center;
             sr.transform.localScale = new Vector3(size.x, size.y, 1f);
+            stage.Add((sr, color));
+        }
+
+        static readonly Color SkyColor = new Color(0.08f, 0.09f, 0.13f);
+        readonly List<(SpriteRenderer sr, Color color)> stage = new List<(SpriteRenderer sr, Color color)>();
+
+        /// <summary>背景と地形だけを暗くする（0=普段どおり 1=ほぼ真っ暗）。キャラと敵の明るさは変えない。</summary>
+        public void DimStage(float amount)
+        {
+            foreach (var (sr, color) in stage)
+            {
+                var dark = new Color(color.r * 0.10f, color.g * 0.07f, color.b * 0.14f, color.a);
+                sr.color = Color.Lerp(color, dark, amount);
+            }
+            if (cam != null) cam.backgroundColor = Color.Lerp(SkyColor, new Color(0.012f, 0.004f, 0.016f), amount);
         }
 
         void Update()
@@ -159,6 +180,11 @@ namespace DeadOrDie.Mock
                 if (kb.f1Key.wasPressedThisFrame) ShowHitboxes = !ShowHitboxes;
                 if (kb.rKey.wasPressedThisFrame) foreach (var d in dummies) d.ResetToHome();
                 if (kb.tabKey.wasPressedThisFrame) SwitchCharacter();
+                if (kb.f3Key.wasPressedThisFrame)
+                {
+                    MockIceFx.Enabled = !MockIceFx.Enabled; // 「中」4段の演出の新旧の見比べ
+                    MockIceFx.ApplyBloom(cam);
+                }
                 if (kb.f2Key.wasPressedThisFrame && Player.Puppet != null)
                     Player.Puppet.UseFrames(Player.Puppet.UsingFrames ? null : Player.Character.Frames); // 一枚絵とパーツ絵の見比べ
             }
@@ -182,8 +208,10 @@ namespace DeadOrDie.Mock
 
         void Tick()
         {
+            input.Advance();
             Player.Tick();
-            foreach (var d in dummies) d.Tick();
+            Super.Tick();
+            if (!Super.Freezes) foreach (var d in dummies) d.Tick();
             Player.EmitSlashes();
             ResolveHits();
 
@@ -220,8 +248,10 @@ namespace DeadOrDie.Mock
                     var contact = new Vector2(
                         Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
                         Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
-                    MockVfx.Spark(contact, Player.SparkColor, hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
-                    if (Player.Puppet != null) MockVfx.IceShards(contact, hit.Damage >= 10 ? 8 : 3); // 氷の大剣は当たると氷が散る
+                    bool newFx = MockIceFx.Enabled && Player.CurrentMove.ArcFx;
+                    if (newFx) MockIceFx.Hit(this, d, contact, Player.Facing, hit.SlashAngle, hit.Damage >= 10, Player.CurrentMove.Sakura);
+                    else MockVfx.Spark(contact, Player.SparkColor, hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
+                    if (Player.Puppet != null) MockVfx.IceShards(contact, hit.Damage >= 10 ? 8 : 3, sakura: Player.CurrentMove.Sakura); // 氷の大剣は当たると氷が散る
                     if (hit.Zoom > 0f)
                     {
                         // 重い一撃：衝撃波とカメラの寄り
@@ -229,12 +259,17 @@ namespace DeadOrDie.Mock
                         ZoomPunch(hit.Zoom);
                     }
 
-                    comboCount++;
-                    comboDamage += hit.Damage;
-                    comboIdle = 0;
-                    if (comboCount > bestCombo) bestCombo = comboCount;
+                    CountHit(hit.Damage);
                 }
             }
+        }
+
+        public void CountHit(int damage)
+        {
+            comboCount++;
+            comboDamage += damage;
+            comboIdle = 0;
+            if (comboCount > bestCombo) bestCombo = comboCount;
         }
 
         void SwitchCharacter()
@@ -250,6 +285,12 @@ namespace DeadOrDie.Mock
         void UpdateCamera()
         {
             if (cam == null) return;
+            if (Super.Active)
+            {
+                zoomPunch = 0f;
+                Super.DriveCamera(ref camBase, CameraSize, CameraFloorY, shake > 0f ? Random.insideUnitCircle * (shake * CameraRatio) : Vector2.zero);
+                return;
+            }
             // 寄ったあと、ヒットストップが明けてからゆっくり戻す
             if (Player.Hitstop <= 0) zoomPunch = Mathf.MoveTowards(zoomPunch, 0f, 3f * Time.deltaTime);
             cam.orthographicSize = CameraSize - zoomPunch * CameraRatio;
@@ -266,7 +307,7 @@ namespace DeadOrDie.Mock
         void DrawDebugBoxes()
         {
             int used = 0;
-            if (ShowHitboxes)
+            if (ShowHitboxes && !Super.Active)
             {
                 Box(ref used, Player.Hurtbox, new Color(0.2f, 1f, 0.3f, 0.25f));
                 foreach (var d in dummies)
@@ -289,12 +330,14 @@ namespace DeadOrDie.Mock
 
         void OnGUI()
         {
+            if (Super.Active) return; // 演出中は文字を隠す
             var style = new GUIStyle(GUI.skin.label) { fontSize = 16 };
             style.normal.textColor = Color.white;
             GUILayout.BeginArea(new Rect(12, 10, 760, 300));
-            GUILayout.Label("移動: A/D  上下: W/S  弱: J  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
-            GUILayout.Label("パッド: 左スティック / □弱 △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
-            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え  F2: 一枚絵/パーツ絵", style);
+            GUILayout.Label("移動: A/D  上下: W/S  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
+            GUILayout.Label("パッド: 左スティック / △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
+            GUILayout.Label("必殺技: ↓↘→↓↘→＋中か強（左向きは ↓↙←↓↙←）", style);
+            GUILayout.Label($"F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え  F2: 一枚絵/パーツ絵  F3: 中攻撃の演出（{(MockIceFx.Enabled ? "新" : "旧")}）", style);
             GUILayout.Label($"キャラ: {characters[characterIndex].Name}", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);
