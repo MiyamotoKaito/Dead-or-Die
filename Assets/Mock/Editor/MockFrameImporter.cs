@@ -5,13 +5,13 @@ using UnityEngine;
 namespace DeadOrDie.Mock.EditorTools
 {
     /// <summary>
-    /// Resources/MaidFrames の一枚絵を、足元をピボットにしたスプライトとして取り込む。
+    /// Resources/RoboFrames の一枚絵を、足元をピボットにしたスプライトとして取り込む。
     /// ピボットは同じフォルダの frames.json に書いてある（画像の左下が 0,0）。ppu があればその絵だけの大きさになる。
     /// 「○○_glow」は絵○○に重ねる光で、縦横半分の大きさで置いてあり、同じピボットを使う。
     /// </summary>
     public sealed class MockFrameImporter : AssetPostprocessor
     {
-        const string Folder = "Assets/Mock/Resources/MaidFrames/";
+        const string Folder = "Assets/Mock/Resources/RoboFrames/";
         const float PixelsPerUnit = 160f;
         const string GlowSuffix = "_glow";
 

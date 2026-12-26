@@ -9,9 +9,8 @@ namespace DeadOrDie.Mock
     {
         public string Name;
         public System.Func<MockMoveSet> CreateMoves;
-        public bool UsePuppet;
         public Color SparkColor = new Color(1f, 0.95f, 0.7f);
-        /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。null ならパーツで描く。</summary>
+        /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。null なら箱で描く。</summary>
         public string FramesFolder;
         /// <summary>一枚絵のコマ送りを入れた AnimatorController の Resources パス。</summary>
         public string AnimController;
@@ -79,7 +78,7 @@ namespace DeadOrDie.Mock
 
         readonly MockCharacter[] characters =
         {
-            new MockCharacter { Name = "氷剣のメイド（大剣）", CreateMoves = MockMoveSet.CreateMaid, UsePuppet = true, SparkColor = new Color(0.75f, 0.95f, 1f), FramesFolder = "MaidFrames", AnimController = "MaidAnim/Maid" },
+            new MockCharacter { Name = "ロボ（大剣）", CreateMoves = MockMoveSet.CreateRobo, FramesFolder = "RoboFrames", AnimController = "RoboAnim/Robo" },
             new MockCharacter { Name = "刀（仮の箱キャラ）", CreateMoves = MockMoveSet.CreateKatana },
         };
         int characterIndex;
@@ -108,7 +107,7 @@ namespace DeadOrDie.Mock
                 cam.orthographicSize = CameraSize;
                 cam.backgroundColor = SkyColor;
                 cam.clearFlags = CameraClearFlags.SolidColor;
-                MockIceFx.ApplyBloom(cam); // 新しい演出のときだけ発光（ポストプロセス）を使う
+                MockSlashFx.ApplyBloom(cam); // 斬撃とヒットの光をにじませる
             }
 
             BuildStage();
@@ -180,13 +179,6 @@ namespace DeadOrDie.Mock
                 if (kb.f1Key.wasPressedThisFrame) ShowHitboxes = !ShowHitboxes;
                 if (kb.rKey.wasPressedThisFrame) foreach (var d in dummies) d.ResetToHome();
                 if (kb.tabKey.wasPressedThisFrame) SwitchCharacter();
-                if (kb.f3Key.wasPressedThisFrame)
-                {
-                    MockIceFx.Enabled = !MockIceFx.Enabled; // 「中」4段の演出の新旧の見比べ
-                    MockIceFx.ApplyBloom(cam);
-                }
-                if (kb.f2Key.wasPressedThisFrame && Player.Puppet != null)
-                    Player.Puppet.UseFrames(Player.Puppet.UsingFrames ? null : Player.Character.Frames); // 一枚絵とパーツ絵の見比べ
             }
             var pad = Gamepad.current;
             if (pad != null && pad.selectButton.wasPressedThisFrame) SwitchCharacter();
@@ -248,10 +240,9 @@ namespace DeadOrDie.Mock
                     var contact = new Vector2(
                         Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
                         Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
-                    bool newFx = MockIceFx.Enabled && Player.CurrentMove.ArcFx;
-                    if (newFx) MockIceFx.Hit(this, d, contact, Player.Facing, hit.SlashAngle, hit.Damage >= 10, Player.CurrentMove.Sakura);
+                    if (Player.CurrentMove.ArcFx) MockSlashFx.Hit(contact, Player.Facing, hit.SlashAngle, hit.Damage >= 10);
                     else MockVfx.Spark(contact, Player.SparkColor, hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
-                    if (Player.Puppet != null) MockVfx.IceShards(contact, hit.Damage >= 10 ? 8 : 3, sakura: Player.CurrentMove.Sakura); // 氷の大剣は当たると氷が散る
+                    if (Player.Puppet != null) MockVfx.Shards(contact, hit.Damage >= 10 ? 8 : 3); // 桜色の大剣は、当たると桜色のかけらが散る
                     if (hit.Zoom > 0f)
                     {
                         // 重い一撃：衝撃波とカメラの寄り
@@ -337,7 +328,7 @@ namespace DeadOrDie.Mock
             GUILayout.Label("移動: A/D  上下: W/S  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
             GUILayout.Label("パッド: 左スティック / △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
             GUILayout.Label("必殺技: ↓↘→↓↘→＋中か強（左向きは ↓↙←↓↙←）", style);
-            GUILayout.Label($"F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え  F2: 一枚絵/パーツ絵  F3: 中攻撃の演出（{(MockIceFx.Enabled ? "新" : "旧")}）", style);
+            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え", style);
             GUILayout.Label($"キャラ: {characters[characterIndex].Name}", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);

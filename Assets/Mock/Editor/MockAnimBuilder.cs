@@ -9,39 +9,38 @@ using UnityEngine;
 namespace DeadOrDie.Mock.EditorTools
 {
     /// <summary>
-    /// Resources/MaidFrames の一枚絵から、種類ごとにまとめた AnimationClip（60fps のスプライトのコマ送り）と
+    /// Resources/RoboFrames の一枚絵から、種類ごとにまとめた AnimationClip（60fps のスプライトのコマ送り）と
     /// それを並べた AnimatorController を作る。
     /// 1本のクリップには複数の技が順に並び、各技の先頭に AnimationEvent（MockClipSections.EventName）の目印を置く。
     /// 再生する時刻はゲーム側（60F の技フレーム）が決めるので、遷移は張らずにステートだけを置く。
     /// </summary>
     public static class MockAnimBuilder
     {
-        const string FramesFolder = "Assets/Mock/Resources/MaidFrames";
-        const string AnimFolder = "Assets/Mock/Resources/MaidAnim";
-        const string ControllerPath = AnimFolder + "/Maid.controller";
+        const string FramesFolder = "Assets/Mock/Resources/RoboFrames";
+        const string AnimFolder = "Assets/Mock/Resources/RoboAnim";
+        const string ControllerPath = AnimFolder + "/Robo.controller";
         const float Fps = 60f;
         const float StillFrames = 12f; // 1枚絵だけの動き（ジャンプなど）をクリップ上で見せる長さ
 
         /// <summary>クリップのまとめ方。ここに書いた順でクリップの中に並ぶ。</summary>
         static readonly (string clip, string[] moves)[] Groups =
         {
-            ("Maid_Idle", new[] { "Idle" }),
-            ("Maid_Run", new[] { "Run" }),
-            ("Maid_Move", new[] { "Dash", "JumpUp", "Fall", "Skid", "Land" }),
-            ("Maid_Light", new[] { "弱・斬り上げ", "弱・片手薙ぎ", "弱・横一文字" }),
-            ("Maid_Medium", new[] { "中・袈裟斬り", "中・袈裟斬り・戻り", "中・踏み込み薙ぎ", "中・旋回斬り上げ", "中・跳び縦回転（締め）", "中・打ち上げ",
-                "中・逆袈裟", "中・薙ぎ払い（締め）", "中・予備の絵" }),
-            ("Maid_Heavy", new[] { "強・大上段", "強・氷華旋風（締め）", "下強・氷柱昇り" }),
-            ("Maid_Air", new[] { "空中弱・小突き", "空中弱・小振り", "空中中・横振り", "空中中・振り上げ", "空中中・縦回転（締め）", "空中強・断氷" }),
-            ("Maid_Plunge", new[] { "空中中・落下突き", "落下突き・着地", "兜割り・氷墜", "兜割り・氷砕" }),
-            ("Maid_Skill", new[] { "氷結陣" }),
-            ("Maid_Super", new[] { "必殺技" }),
+            ("Robo_Idle", new[] { "Idle" }),
+            ("Robo_Run", new[] { "Run" }),
+            ("Robo_Move", new[] { "Dash", "JumpUp", "Fall", "Skid", "Land" }),
+            ("Robo_Light", new[] { "弱・斬り上げ", "弱・片手薙ぎ", "弱・横一文字" }),
+            ("Robo_Medium", new[] { "中・袈裟斬り", "中・袈裟斬り・戻り", "中・踏み込み薙ぎ", "中・旋回斬り上げ", "中・跳び縦回転（締め）", "中・打ち上げ" }),
+            ("Robo_Heavy", new[] { "強・大上段", "強・旋風斬り（締め）", "下強・昇り斬り" }),
+            ("Robo_Air", new[] { "空中弱・小突き", "空中弱・小振り", "空中中・横振り", "空中中・振り上げ", "空中中・縦回転（締め）", "空中強・断ち斬り" }),
+            ("Robo_Plunge", new[] { "空中中・落下突き", "落下突き・着地", "兜割り・落下", "兜割り・着地" }),
+            ("Robo_Skill", new[] { "スキル・大地割り" }),
+            ("Robo_Super", new[] { "必殺技" }),
         };
 
-        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; public float show = -1f; public float hold; public float Show => show >= 0f ? show : frame; }
+        [System.Serializable] sealed class Entry { public string id; public string move; public float frame; public float hold; }
         [System.Serializable] sealed class EntryList { public Entry[] items; }
 
-        [MenuItem("Dead or Die/Mock/メイドのAnimationを作り直す")]
+        [MenuItem("Dead or Die/Mock/ロボのAnimationを作り直す")]
         public static void Build()
         {
             var json = File.ReadAllText(FramesFolder + "/frames.json");
@@ -71,7 +70,7 @@ namespace DeadOrDie.Mock.EditorTools
                     keys.Sort((a, b) => a.frame.CompareTo(b.frame));
                     sections.Add((move, keys, Length(move, keys, totals)));
                 }
-                var clip = WriteClip(AnimFolder + "/" + name + ".anim", sections, loop: name == "Maid_Idle" || name == "Maid_Run");
+                var clip = WriteClip(AnimFolder + "/" + name + ".anim", sections, loop: name == "Robo_Idle" || name == "Robo_Run");
                 if (clip != null) clips.Add(clip);
             }
             foreach (var move in byMove.Keys)
@@ -110,7 +109,7 @@ namespace DeadOrDie.Mock.EditorTools
                 {
                     var sp = AssetDatabase.LoadAssetAtPath<Sprite>(FramesFolder + "/" + k.id + ".png");
                     if (sp == null) { Debug.LogWarning($"[MockAnimBuilder] {k.id}.png がありません"); continue; }
-                    refs.Add(new ObjectReferenceKeyframe { time = (start + k.Show) / Fps, value = sp });
+                    refs.Add(new ObjectReferenceKeyframe { time = (start + k.frame) / Fps, value = sp });
                     last = sp;
                 }
                 start += length;
@@ -154,11 +153,11 @@ namespace DeadOrDie.Mock.EditorTools
             EditorUtility.SetDirty(ctrl);
         }
 
-        /// <summary>メイドの技セットから、技名 → 全体フレーム数 を集める。</summary>
+        /// <summary>ロボの技セットから、技名 → 全体フレーム数 を集める。</summary>
         static Dictionary<string, int> MoveTotals()
         {
             var result = new Dictionary<string, int>();
-            var set = MockMoveSet.CreateMaid();
+            var set = MockMoveSet.CreateRobo();
             void Add(MockMove m)
             {
                 if (m != null && !string.IsNullOrEmpty(m.Name) && m.Total > 0) result[m.Name] = m.Total;

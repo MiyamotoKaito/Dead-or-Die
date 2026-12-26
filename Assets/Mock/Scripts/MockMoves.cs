@@ -56,10 +56,8 @@ namespace DeadOrDie.Mock
         public MockMove FollowUp;                   // 最後まで出し切ったら自動で移行する技（一連の動作）
         public int ChargeUntil;                     // このフレームまで「溜め」の見た目にする
         public Color SlashColor = new Color(0.75f, 0.95f, 1f, 0.95f);
-        public float SlashWidth = 1f;
-        public bool Sakura;                         // 桜色の大剣を持つ新しい絵の技（斬撃とヒットの光を桜色にする）
-        public bool ArcFx;                          // 三日月の斬撃を出す技（刃の残像は並べない）               // 斬撃エフェクトの太さの倍率
-        public PoseClip Anim;                        // 体の動き（パーツで描くキャラ用）
+        public float SlashWidth = 1f;               // 斬撃エフェクトの太さの倍率
+        public bool ArcFx;                          // 三日月の斬撃を出す技（当たったときの光も、桜色の針にする）
         readonly List<Vector3> sway = new List<Vector3>(); // x=フレーム, y=傾き（+で後ろへ反る）, z=前後のずれ
         /// <summary>一枚絵の体をコマの間もなめらかに揺らす。止めの間も動き続けるので、静止画に見えない。</summary>
         public MockMove Sway(float frame, float tilt, float x = 0f) { sway.Add(new Vector3(frame, tilt, x)); return this; }
@@ -75,7 +73,7 @@ namespace DeadOrDie.Mock
         public readonly List<MoveEvent> Events = new List<MoveEvent>(); // 特定フレームで出す演出
     }
 
-    /// <summary>技の特定フレームで起こすこと（氷柱を出すなど）。</summary>
+    /// <summary>技の特定フレームで起こすこと（三日月の斬撃や土ぼこりを出すなど）。</summary>
     public sealed class MoveEvent
     {
         public int Frame;

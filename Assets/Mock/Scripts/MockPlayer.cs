@@ -33,7 +33,7 @@ namespace DeadOrDie.Mock
         SpriteRenderer blade;
         static readonly Color BodyColor = new Color(0.30f, 0.75f, 1f);
 
-        /// <summary>パーツで描くキャラの見た目（null なら箱で描く）。</summary>
+        /// <summary>一枚絵で描くキャラの見た目（null なら箱で描く）。</summary>
         public MockPuppet Puppet { get; private set; }
         /// <summary>技の演出から画面揺れなどを呼ぶための参照。</summary>
         public MockWorld Stage => World;
@@ -63,8 +63,8 @@ namespace DeadOrDie.Mock
         {
             Character = c;
             Moves = c.CreateMoves();
-            if (c.UsePuppet && Puppet == null) Puppet = MockPuppet.Create(transform, 11);
-            if (!c.UsePuppet && Puppet != null)
+            if (c.Frames != null && Puppet == null) Puppet = MockPuppet.Create(transform, 22);
+            if (c.Frames == null && Puppet != null)
             {
                 Destroy(Puppet.gameObject);
                 Puppet = null;
@@ -370,7 +370,7 @@ namespace DeadOrDie.Mock
             if (state == State.Neutral) TickSkid(); // 走りの絵を挟まず、着地したフレームから滑り始める
             landFrame = state == State.Neutral && !IsSkidding && Input.MoveX == 0f ? 0 : -1;
             // しゃがんだ絵が出るときは、つぶすのを軽くする（絵の無い仮のキャラは、つぶれだけで着地を見せる）
-            if (IsLanding && Puppet != null && Puppet.UsingFrames) Squash(1.08f, 0.94f);
+            if (IsLanding && Puppet != null) Squash(1.08f, 0.94f);
             else Squash(1.25f, 0.8f);
         }
 
@@ -401,18 +401,9 @@ namespace DeadOrDie.Mock
         /// <summary>攻撃判定の出始めに斬撃エフェクトを出す（Tick後に呼ばれる）。</summary>
         public void EmitSlashes()
         {
-            if (state != State.Move)
-            {
-                if (Puppet != null) Puppet.TickTrail(this);
-                return;
-            }
+            if (state != State.Move || Puppet != null) return; // 一枚絵のキャラの斬撃は、技ごとの演出（Events）で出す
             if (MoveFrame == slashEmittedFrame) return; // ヒットストップ中は進めない
             slashEmittedFrame = MoveFrame;
-            if (Puppet != null)
-            {
-                Puppet.TickTrail(this); // パーツで描くキャラは剣の通り道を残像で見せる
-                return;
-            }
             foreach (var h in CurrentMove.Hits)
             {
                 if (MoveFrame != h.Start) continue;

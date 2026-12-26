@@ -102,11 +102,7 @@ namespace DeadOrDie.Mock
         public bool Freezes => Active && frame < Burst;
 
         /// <summary>コマンドで出す技。当たりと立ち位置はこの演出が決めるので、技そのものには判定を持たせない。</summary>
-        public static MockMove CreateMove(Pose pose) => new MockMove
-        {
-            Name = MoveName, Total = Total, GravityScale = 0f, ArcFx = true, Sakura = true,
-            Anim = new PoseClip().K(0, pose).K(Total, pose)
-        };
+        public static MockMove CreateMove() => new MockMove { Name = MoveName, Total = Total, GravityScale = 0f, ArcFx = true };
 
         public void Init(MockWorld owner, Camera camera)
         {
@@ -118,13 +114,13 @@ namespace DeadOrDie.Mock
             backQuad = Quad("SuperBack", 3, back = new Material(shader));
             cutQuad = Quad("SuperCutIn", 60, cut = new Material(shader));
             frontQuad = Quad("SuperFront", 61, front = new Material(shader));
-            var face = Resources.Load<Texture2D>("MaidFrames/cutin_face");
+            var face = Resources.Load<Texture2D>("RoboFrames/cutin_face");
             if (face != null)
             {
                 cut.SetTexture("_Face", face);
                 cut.SetVector("_P", new Vector4(CutInEye.x, CutInEye.y, face.width / (float)face.height, 0f));
             }
-            var eyes = Resources.Load<Texture2D>("MaidFrames/cutin_eyes");
+            var eyes = Resources.Load<Texture2D>("RoboFrames/cutin_eyes");
             if (eyes != null) cut.SetTexture("_Eyes", eyes);
             cut.SetFloat("_Beat", eyes != null ? EyeBeat : 0f);
             var hero = Resources.Load<Shader>("MockHeroFx");
@@ -349,7 +345,7 @@ namespace DeadOrDie.Mock
                 var b = Blows[i];
                 if (frame != b.At + 1) continue;
                 int face = b.Face * facing;
-                MockIceFx.Slash(p.Pos + new Vector2(b.Sx * face, b.Sy), face, b.Radius * 1.12f, b.From, b.To, b.Thick, b.Flat, b.Tilt, 15f, true);
+                MockSlashFx.Slash(p.Pos + new Vector2(b.Sx * face, b.Sy), face, b.Radius * 1.12f, b.From, b.To, b.Thick, b.Flat, b.Tilt, 15f);
                 HitAll(5, face, new Vector2(0.28f, i % 2 == 0 ? 0.10f : -0.05f), 0.16f + 0.02f * i);
                 float angle = (i % 2 == 0 ? -1f : 1f) * (24f + 13f * i);
                 Spark(center + new Vector2(0f, 1.6f), 9.5f, angle, 13f, 0f, 0.012f);
@@ -414,12 +410,12 @@ namespace DeadOrDie.Mock
             Spark(at + new Vector2(0f, 1.2f), 24f, 0f, 34f, 0f, 0.05f);
             MockVfx.GroundImpact(world, at, 2f, sakura: true);
             MockVfx.Impact(at + new Vector2(0f, 1f), new Color(1f, 0.6f, 0.85f));
-            MockVfx.IceShards(at + new Vector2(0f, 0.8f), 26, 15f, true);
+            MockVfx.Shards(at + new Vector2(0f, 0.8f), 26, 15f);
             world.Shake(0.75f);
         }
 
         static void Spark(Vector2 pos, float size, float angle, float life, float ring, float thick) =>
-            MockIceQuad.Spawn(2, pos, new Vector2(size, size), angle, life, new Vector4(ring, thick, 0f, 0f), 36, sakura: true);
+            MockSlashQuad.Spawn(MockSlashQuad.Spark, pos, new Vector2(size, size), angle, life, new Vector4(ring, thick, 0f, 0f), 36);
 
         // ---------------- カメラと画面全体 ----------------
         /// <summary>MockWorld が毎描画フレーム、普段のカメラの代わりに呼ぶ。</summary>
