@@ -8,7 +8,7 @@ namespace DeadOrDie.Mock
         static void Fx(MockMove m, int frame, System.Action<MockPlayer> fx) => m.Events.Add(new MoveEvent { Frame = frame, Fx = fx });
 
         /// <summary>三日月の斬撃。x, y はキャラの足元から。</summary>
-        static void Slash(MockPlayer p, float x, float y, float radius, float from, float to, float thick = 0.42f, float flat = 1f, float tilt = 0f, float life = 14f) =>
+        static void Slash(MockPlayer p, float x, float y, float radius, float from, float to, float thick, float flat, float tilt, float life = 14f) =>
             MockSlashFx.Slash(Ahead(p, x) + new Vector2(0f, y), p.Facing, radius, from, to, thick, flat, tilt, life);
 
         static Vector2 Ahead(MockPlayer p, float x) => p.Pos + new Vector2(x * p.Facing, 0f);
@@ -60,60 +60,20 @@ namespace DeadOrDie.Mock
             foreach (var ev in m.Events) ev.Frame = R(ev.Frame);
             m.ComboFrom = R(m.ComboFrom); m.ComboTo = m.ComboTo == t0 ? t1 : R(m.ComboTo);
             m.DashCancelFrom = R(m.DashCancelFrom); m.JumpCancelFrom = R(m.JumpCancelFrom);
-            m.SkillCancelFrom = R(m.SkillCancelFrom); m.LandCheckFrom = R(m.LandCheckFrom);
+            m.SkillCancelFrom = R(m.SkillCancelFrom);
             m.ChargeUntil = R(m.ChargeUntil);
             m.Total = t1;
         }
 
         /// <summary>
         /// 桜色の大剣を片手で振る、三本角のロボ。中は大剣の連撃、強は溜めてからの重い一撃。
-        /// 刀より1段ずつ遅いぶん、判定が広い。
         /// </summary>
         public static MockMoveSet CreateRobo()
         {
             var set = new MockMoveSet();
-            const AttackButton L = AttackButton.Light, M = AttackButton.Medium, Hv = AttackButton.Heavy;
+            const AttackButton M = AttackButton.Medium, Hv = AttackButton.Heavy;
             void Thud(MockMove m, int frame, float ahead, float power) =>
                 Fx(m, frame, p => MockVfx.GroundImpact(p.Stage, Ahead(p, ahead), power));
-
-            // =========================================================
-            // 弱：今は使わない（下のコンボグラフで、出し始めをつないでいない）。3段とも発生5F・硬直3F
-            // =========================================================
-            MockMove Light(string name) => new MockMove
-            {
-                Name = name, Total = 9, ComboFrom = 6, ComboTo = 9, DashCancelFrom = 7, SkillCancelFrom = 6, JumpCancelFrom = 7
-            };
-
-            // 弱1・斬り上げ：低く沈んで剣を後ろ下に引き、足元から前上へ振り抜く。一振りごとに大きく前へ滑る
-            var l1 = Light("弱・斬り上げ");
-            l1.Hits.Add(H(5, 6, 1.3f, 1.4f, 2.2f, 2.0f, 2, 1.5f, 1.5f, 12, 3, 0.03f, 1, 0f));
-            l1.Impulses.Add(I(1, 3, vx: -1f));
-            l1.Impulses.Add(I(4, 6, vx: 10f));
-            l1.Impulses.Add(I(7, 9, vx: 0f));
-
-            // 弱2・片手薙ぎ：剣を背中に回して溜め、右腕一本で水平に薙ぐ
-            var l2 = Light("弱・片手薙ぎ");
-            l2.Hits.Add(H(5, 6, 1.5f, 1.0f, 2.4f, 1.2f, 3, 1.5f, 0f, 13, 3, 0.03f, 0, 0f));
-            l2.Impulses.Add(I(1, 3, vx: 0f));
-            l2.Impulses.Add(I(4, 6, vx: 9f));
-            l2.Impulses.Add(I(7, 9, vx: 0f));
-
-            // 弱3・横一文字：2撃目で前下へ流れた剣を、そのまま体の脇を通して後ろへ回し、腰の高さで前へ大きく薙ぎ払う。締めの一撃
-            var l3 = Light("弱・横一文字");
-            l3.Hits.Add(H(5, 6, 1.6f, 1.0f, 3.0f, 1.1f, 4, 3.5f, 1f, 16, 4, 0.06f, 1, 0f));
-            l3.Impulses.Add(I(1, 3, vx: 0f));
-            l3.Impulses.Add(I(4, 6, vx: 11f));
-            l3.Impulses.Add(I(7, 9, vx: 0f));
-
-            MockMove AirLight(string name, int hitFrame, float angle)
-            {
-                var m = new MockMove { Name = name, Total = 11, Air = true, GravityScale = 0.25f, ComboFrom = hitFrame + 1, ComboTo = 11, DashCancelFrom = 4, SkillCancelFrom = 3, JumpCancelFrom = 4 };
-                m.Hits.Add(H(hitFrame, hitFrame + 1, 1.5f, 1.0f, 2.1f, 1.4f, 2, 0.6f, 4f, 16, 2, 0.01f, 0, angle));
-                m.Impulses.Add(I(1, 1, vx: 0.5f, vy: 1.2f, vyIsMin: true));
-                return m;
-            }
-            var al1 = AirLight("空中弱・小突き", 2, 0f);
-            var al2 = AirLight("空中弱・小振り", 3, -20f);
 
             // =========================================================
             // 中：大剣の連撃。4段とも違う形で見せる
@@ -123,7 +83,7 @@ namespace DeadOrDie.Mock
             MockMove Mid(string name, int total, int comboFrom, int dashFrom) => new MockMove
             {
                 Name = name, Total = total, ComboFrom = comboFrom, ComboTo = total, DashCancelFrom = dashFrom,
-                SkillCancelFrom = dashFrom, JumpCancelFrom = dashFrom, ArcFx = true
+                SkillCancelFrom = dashFrom, JumpCancelFrom = dashFrom
             };
 
             // 1段目。剣を肩の後ろ上に担ぎ、踏み込みながら頭上を通して前の低い所へ斬り下ろし、振り抜かずにそこで止める
@@ -258,7 +218,7 @@ namespace DeadOrDie.Mock
             set.Super = MockSuper.CreateMove();
 
             // =========================================================
-            // コンボグラフ（中 → 強、方向で派生）。弱は使わない：出し始めをつないでいないので、下の弱どうしのつなぎには入らない
+            // コンボグラフ（中 → 強、方向で派生）
             // =========================================================
             set.Link(set.GroundIdle, M, g1);
             set.Link(set.GroundIdle, M, AttackDir.Up, launcher);
@@ -275,26 +235,6 @@ namespace DeadOrDie.Mock
             set.Link(set.AirDash, M, a1);
             set.Link(set.AirDash, Hv, aH);
             set.Link(set.AirDash, Hv, AttackDir.Down, hAir);
-
-            set.Link(l1, L, l2);
-            set.Link(l2, L, l3);
-            set.Link(l3, L, l1);
-            set.Link(al1, L, al2);
-            set.Link(al2, L, al1);
-            foreach (var l in new[] { l1, l2, l3 })
-            {
-                set.Link(l, M, g1);
-                set.Link(l, M, AttackDir.Up, launcher);
-                set.Link(l, Hv, h1);
-                set.Link(l, Hv, AttackDir.Down, hRise);
-            }
-            foreach (var l in new[] { al1, al2 })
-            {
-                set.Link(l, M, a1);
-                set.Link(l, M, AttackDir.Down, plunge);
-                set.Link(l, Hv, aH);
-                set.Link(l, Hv, AttackDir.Down, hAir);
-            }
 
             set.Link(g1, M, g2);
             set.Link(g2, M, g3);
@@ -320,7 +260,6 @@ namespace DeadOrDie.Mock
             set.Link(h1, Hv, AttackDir.Down, hRise);
 
             // ---- フレームデータ（発生＝攻撃まで / 硬直＝攻撃から終了まで） ----
-            foreach (var m in new[] { l1, l2, l3, al1, al2 }) Retime(m, 5, 3);               // 弱
             foreach (var m in new[] { a1, a2 }) Retime(m, 6, 5);                         // 空中中
             foreach (var m in new[] { launcher, a3 }) Retime(m, 7, 6);           // 中（締め・派生）
             Retime(h1, 8, 7);                                                            // 強
@@ -328,13 +267,6 @@ namespace DeadOrDie.Mock
             Retime(h2, 9, 8);                                                            // 強（締め）
 
             // ---- 絵に合わせた桜色の斬撃（絵の剣先を通る、傾けた楕円） ----
-            foreach (var m in new[] { l1, l2, l3, al1, al2, a1, a2, a3, launcher, h1, h2, hRise, hAir, heavyShock, aH, plunge, plungeLand, skill })
-                m.ArcFx = true;
-            Fx(l1, 4, p => Slash(p, -0.08f, 1.87f, 2.99f, -110f, 112f, 0.36f, life: 11f));
-            Fx(l2, 4, p => Slash(p, 0.19f, 2.25f, 2.76f, 143f, -59f, 0.36f, life: 11f));
-            Fx(l3, 4, p => Slash(p, 1.2f, 1.52f, 2.4f, 168f, 4f, 0.3f, flat: 0.14f, life: 12f));
-            Fx(al1, 4, p => Slash(p, 1f, 1.7f, 2.3f, 168f, 4f, 0.28f, flat: 0.14f, life: 11f));
-            Fx(al2, 4, p => Slash(p, -0.14f, 1.47f, 3.27f, 97f, -44f, 0.34f, life: 11f));
             Fx(a1, 5, p => Slash(p, 0.61f, 1.92f, 3.21f, -20f, -217f, 0.42f, 0.56f, 145f, 13f));
             Fx(a2, 5, p => Slash(p, 0.17f, 1.59f, 3.51f, 112f, 325f, 0.42f, 0.74f, 130f, 13f));
             Fx(a3, 6, p => Slash(p, 0.76f, 1.86f, 3.07f, 22f, -171f, 0.42f, 0.74f, 95f, 11f));

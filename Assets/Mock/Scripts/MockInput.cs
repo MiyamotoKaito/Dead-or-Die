@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 
 namespace DeadOrDie.Mock
 {
-    public enum MockButton { Light, Medium, Heavy, Jump, Dash, Skill }
+    public enum MockButton { Medium, Heavy, Jump, Dash, Skill }
 
     /// <summary>
     /// 入力の読み取りと先行入力バッファ。
@@ -12,8 +12,8 @@ namespace DeadOrDie.Mock
     /// </summary>
     public sealed class MockInput
     {
-        const int ButtonCount = 6;
-        readonly int[] age = { -1, -1, -1, -1, -1, -1 }; // -1 = 入力なし、0以上 = 押されてからの経過Tick
+        const int ButtonCount = 5;
+        readonly int[] age = { -1, -1, -1, -1, -1 }; // -1 = 入力なし、0以上 = 押されてからの経過Tick
         readonly bool[] pressedUp = new bool[ButtonCount];   // 押した瞬間に上が入っていたか
         readonly bool[] pressedDown = new bool[ButtonCount]; // 押した瞬間に下が入っていたか
 
@@ -44,7 +44,6 @@ namespace DeadOrDie.Mock
                 up |= kb.wKey.isPressed || kb.upArrowKey.isPressed;
                 down |= kb.sKey.isPressed || kb.downArrowKey.isPressed;
 
-                pressed[(int)MockButton.Light] |= kb.jKey.wasPressedThisFrame;
                 pressed[(int)MockButton.Medium] |= kb.kKey.wasPressedThisFrame;
                 pressed[(int)MockButton.Heavy] |= kb.lKey.wasPressedThisFrame;
                 pressed[(int)MockButton.Jump] |= kb.spaceKey.wasPressedThisFrame;
@@ -60,7 +59,6 @@ namespace DeadOrDie.Mock
                 up |= v.y > 0.5f;
                 down |= v.y < -0.5f;
 
-                pressed[(int)MockButton.Light] |= gp.buttonWest.wasPressedThisFrame;
                 pressed[(int)MockButton.Medium] |= gp.buttonNorth.wasPressedThisFrame;
                 pressed[(int)MockButton.Heavy] |= gp.buttonEast.wasPressedThisFrame;
                 pressed[(int)MockButton.Jump] |= gp.buttonSouth.wasPressedThisFrame;

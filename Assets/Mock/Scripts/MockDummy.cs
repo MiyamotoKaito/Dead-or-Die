@@ -10,6 +10,7 @@ namespace DeadOrDie.Mock
         public int Id;
         public float Shade = 1f; // 必殺技の暗転で体を沈める（1=そのまま）
         public bool Inked;       // 必殺技で画面が白く飛ぶ瞬間は、覆う白より手前に黒い影絵で出す
+        SpriteRenderer Body;     // 敵は箱で描く
         int baseOrder;
         public State Current { get; private set; }
         int timer;
@@ -24,9 +25,10 @@ namespace DeadOrDie.Mock
         public bool CanBeHit => Current != State.Knockdown && Current != State.GetUp;
         public bool InCombo => Current == State.Hitstun || Current == State.Air || Hitstop > 0;
 
-        public override void Init(MockWorld world, Vector2 pos, Color color, int order)
+        public void Init(MockWorld world, Vector2 pos, Color color, int order)
         {
-            base.Init(world, pos, color, order);
+            Init(world, pos);
+            Body = MockSprites.CreateBox("Body", transform, color, order);
             baseOrder = order;
             home = pos;
         }
@@ -136,6 +138,8 @@ namespace DeadOrDie.Mock
         public override void SyncView()
         {
             base.SyncView();
+            Body.transform.localScale = new Vector3(Size.x * VisualScale.x, Size.y * VisualScale.y, 1f);
+            Body.transform.localPosition = new Vector3(0f, Size.y * VisualScale.y * 0.5f, 0f);
             if (flash > 0 && Hitstop > 0) Body.color = Color.white;
             else if (Current == State.Knockdown || Current == State.GetUp) Body.color = DownColor;
             else if (InCombo) Body.color = HurtColor;

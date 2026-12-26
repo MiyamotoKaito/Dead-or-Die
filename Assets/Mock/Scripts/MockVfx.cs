@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace DeadOrDie.Mock
 {
-    /// <summary>斬撃・火花・残像・かけらの簡易エフェクト。実時間で動く。</summary>
+    /// <summary>火花・衝撃・残像・土ぼこり・かけらの簡易エフェクト。実時間で動く。</summary>
     public sealed class MockVfx : MonoBehaviour
     {
         static Transform root;
@@ -33,14 +33,6 @@ namespace DeadOrDie.Mock
         static MockVfx Spawn(Vector2 pos, Vector3 scale, Vector3 endScale, float angle, Color color, float life, int order) =>
             Spawn(MockSprites.White, pos, Quaternion.Euler(0f, 0f, angle), scale, endScale, color, life, order);
 
-        /// <summary>細長い斬撃。太く出て細く消える。</summary>
-        public static void Slash(Vector2 center, float length, float angle, Color color, float width = 1f)
-        {
-            float life = 0.14f * Mathf.Lerp(1f, 1.8f, Mathf.InverseLerp(1f, 2.6f, width)); // 太い斬撃ほど長く残す
-            Spawn(center, new Vector3(length, 0.35f * width, 1f), new Vector3(length * 1.1f, 0.02f, 1f), angle, color, life, 30);
-            Spawn(center, new Vector3(length * 0.9f, 0.1f * width, 1f), new Vector3(length, 0.01f, 1f), angle, Color.white, life * 0.7f, 31);
-        }
-
         /// <summary>重い一撃用の衝撃波（広がって消える輪の代わりに菱形を2枚重ねる）。</summary>
         public static void Impact(Vector2 pos, Color color)
         {
@@ -57,12 +49,6 @@ namespace DeadOrDie.Mock
                 v.velocity = Quaternion.Euler(0f, 0f, a) * Vector2.right * Random.Range(6f, 12f);
             }
             Spawn(pos, new Vector3(0.9f, 0.9f, 1f), new Vector3(0.1f, 0.1f, 1f), 45f, new Color(1f, 1f, 1f, 0.9f), 0.08f, 33);
-        }
-
-        public static void Afterimage(Vector2 feet, Vector2 size, Color color)
-        {
-            var center = feet + new Vector2(0f, size.y * 0.5f);
-            Spawn(center, new Vector3(size.x, size.y, 1f), new Vector3(size.x, size.y, 1f), 0f, color, 0.18f, 5);
         }
 
         /// <summary>スプライトをそのままの姿勢で写し取って薄く消す（残像）。</summary>

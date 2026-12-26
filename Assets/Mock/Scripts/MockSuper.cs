@@ -91,7 +91,7 @@ namespace DeadOrDie.Mock
         int frame, facing;
         Vector2 start, center;
         Vector3 camFrom;
-        float sizeFrom, roll;
+        float sizeFrom;
 
         public const int InkOrder = 62; // 影絵を描く順番。画面を覆う白や白黒（61）より手前
         public static readonly Color InkBlack = new Color(0.19f, 0f, 0.19f);
@@ -102,7 +102,7 @@ namespace DeadOrDie.Mock
         public bool Freezes => Active && frame < Burst;
 
         /// <summary>コマンドで出す技。当たりと立ち位置はこの演出が決めるので、技そのものには判定を持たせない。</summary>
-        public static MockMove CreateMove() => new MockMove { Name = MoveName, Total = Total, GravityScale = 0f, ArcFx = true };
+        public static MockMove CreateMove() => new MockMove { Name = MoveName, Total = Total, GravityScale = 0f };
 
         public void Init(MockWorld owner, Camera camera)
         {
@@ -266,7 +266,7 @@ namespace DeadOrDie.Mock
 
             float edge = Mathf.Max(19.6f, Mathf.Abs(start.x));
             pos.x = Mathf.Clamp(pos.x, -edge, edge);
-            if (((Vector2)p.Pos - pos).sqrMagnitude > 0.6f && p.Puppet != null) Trail(p, p.Pos, pos);
+            if (((Vector2)p.Pos - pos).sqrMagnitude > 0.6f) Trail(p, p.Pos, pos);
             p.Facing = face;
             p.Pos = pos;
             p.Vel = Vector2.zero;
@@ -383,7 +383,7 @@ namespace DeadOrDie.Mock
                 if (frame % 3 == 0) world.Shake(0.26f);
                 if ((frame - Flood) % 8 == 3) HitAll(2, facing, new Vector2(0.22f, 0f), 0f);
             }
-            if (frame == Burst) Explode(p);
+            if (frame == Burst) Explode();
         }
 
         /// <summary>絵の中の位置（右向きのとき、足元から）を世界の位置に直す。</summary>
@@ -397,7 +397,7 @@ namespace DeadOrDie.Mock
             return now;
         }
 
-        void Explode(MockPlayer p)
+        void Explode()
         {
             int n = 0;
             foreach (var t in targets)
@@ -550,10 +550,10 @@ namespace DeadOrDie.Mock
         /// <summary>主人公にも画面と同じ効果をかける。光があふれる間は光を浴び、画面が白く飛ぶ瞬間と白黒の一瞬は影絵になる。</summary>
         void PaintHero()
         {
-            var picture = world.Player.Puppet != null ? world.Player.Puppet.Picture : null;
+            var picture = world.Player.Puppet.Picture;
             if (heroInk == null) return;
             heroLit.enabled = heroInk.enabled = false;
-            if (picture == null || picture.sprite == null || frame < Erupt) return;
+            if (picture.sprite == null || frame < Erupt) return;
 
             // 光の根元（絵の足元から、右向きで）と向き、強さ、届く長さ
             Vector4 light;

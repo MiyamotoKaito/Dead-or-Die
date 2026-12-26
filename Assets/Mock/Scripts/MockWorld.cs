@@ -9,8 +9,7 @@ namespace DeadOrDie.Mock
     {
         public string Name;
         public System.Func<MockMoveSet> CreateMoves;
-        public Color SparkColor = new Color(1f, 0.95f, 0.7f);
-        /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。null なら箱で描く。</summary>
+        /// <summary>ポーズごとの一枚絵を置いた Resources のフォルダ。</summary>
         public string FramesFolder;
         /// <summary>一枚絵のコマ送りを入れた AnimatorController の Resources パス。</summary>
         public string AnimController;
@@ -21,8 +20,10 @@ namespace DeadOrDie.Mock
         {
             get
             {
-                if (!framesLoaded && FramesFolder != null) frames = MockFrameSet.Load(FramesFolder, AnimController);
+                if (framesLoaded) return frames;
                 framesLoaded = true;
+                frames = MockFrameSet.Load(FramesFolder, AnimController);
+                if (frames == null) Debug.LogError($"[MockCharacter] {Name} の絵が Resources/{FramesFolder} にありません");
                 return frames;
             }
         }
@@ -79,7 +80,6 @@ namespace DeadOrDie.Mock
         readonly MockCharacter[] characters =
         {
             new MockCharacter { Name = "ロボ（大剣）", CreateMoves = MockMoveSet.CreateRobo, FramesFolder = "RoboFrames", AnimController = "RoboAnim/Robo" },
-            new MockCharacter { Name = "刀（仮の箱キャラ）", CreateMoves = MockMoveSet.CreateKatana },
         };
         int characterIndex;
 
@@ -115,7 +115,7 @@ namespace DeadOrDie.Mock
             var pgo = new GameObject("MockPlayer");
             Player = pgo.AddComponent<MockPlayer>();
             Player.Input = input;
-            Player.Init(this, new Vector2(-4f, 0f), new Color(0.3f, 0.75f, 1f), 20);
+            Player.Init(this, new Vector2(-4f, 0f));
             Player.SetCharacter(characters[characterIndex]);
 
             for (int i = 0; i < DummyCount; i++)
@@ -204,7 +204,6 @@ namespace DeadOrDie.Mock
             Player.Tick();
             Super.Tick();
             if (!Super.Freezes) foreach (var d in dummies) d.Tick();
-            Player.EmitSlashes();
             ResolveHits();
 
             // 誰も殴られていない時間が続いたらコンボを締める
@@ -240,9 +239,8 @@ namespace DeadOrDie.Mock
                     var contact = new Vector2(
                         Mathf.Clamp(box.Center.x, d.Hurtbox.Min.x, d.Hurtbox.Max.x),
                         Mathf.Clamp(box.Center.y, d.Hurtbox.Min.y, d.Hurtbox.Max.y));
-                    if (Player.CurrentMove.ArcFx) MockSlashFx.Hit(contact, Player.Facing, hit.SlashAngle, hit.Damage >= 10);
-                    else MockVfx.Spark(contact, Player.SparkColor, hit.Zoom > 0f ? 16 : hit.Damage >= 10 ? 10 : hit.Damage <= 2 ? 3 : 6);
-                    if (Player.Puppet != null) MockVfx.Shards(contact, hit.Damage >= 10 ? 8 : 3); // 桜色の大剣は、当たると桜色のかけらが散る
+                    MockSlashFx.Hit(contact, Player.Facing, hit.SlashAngle, hit.Damage >= 10);
+                    MockVfx.Shards(contact, hit.Damage >= 10 ? 8 : 3); // 桜色の大剣は、当たると桜色のかけらが散る
                     if (hit.Zoom > 0f)
                     {
                         // 重い一撃：衝撃波とカメラの寄り
@@ -265,6 +263,7 @@ namespace DeadOrDie.Mock
 
         void SwitchCharacter()
         {
+            if (characters.Length < 2) return; // 1人だけのときは替える相手がいない
             characterIndex = (characterIndex + 1) % characters.Length;
             Player.SetCharacter(characters[characterIndex]);
         }
@@ -328,7 +327,7 @@ namespace DeadOrDie.Mock
             GUILayout.Label("移動: A/D  上下: W/S  中: K  強: L  ジャンプ: Space  ダッシュ: Shift  スキル: I", style);
             GUILayout.Label("パッド: 左スティック / △中 ○強 ×ジャンプ R1・R2ダッシュ L1スキル", style);
             GUILayout.Label("必殺技: ↓↘→↓↘→＋中か強（左向きは ↓↙←↓↙←）", style);
-            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット  Tab / Select: キャラ切り替え", style);
+            GUILayout.Label("F1: 判定表示  R: 敵の位置リセット" + (characters.Length > 1 ? "  Tab / Select: キャラ切り替え" : ""), style);
             GUILayout.Label($"キャラ: {characters[characterIndex].Name}", style);
             GUILayout.Space(8);
             GUILayout.Label($"状態: {Player.StateLabel}" + (Player.IsActing && Player.CurrentMove != null ? $"  ({Player.MoveFrame}F)" : ""), style);

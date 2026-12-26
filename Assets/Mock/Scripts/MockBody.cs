@@ -13,16 +13,14 @@ namespace DeadOrDie.Mock
         public int Hitstop;
 
         protected MockWorld World;
-        protected SpriteRenderer Body;
         protected Vector2 VisualScale = Vector2.one;
 
         public Aabb Hurtbox => new Aabb(Pos + new Vector2(0f, Size.y * 0.5f), Size);
 
-        public virtual void Init(MockWorld world, Vector2 pos, Color color, int order)
+        public void Init(MockWorld world, Vector2 pos)
         {
             World = world;
             Pos = pos;
-            Body = MockSprites.CreateBox("Body", transform, color, order);
             transform.position = new Vector3(pos.x, pos.y, 0f);
         }
 
@@ -88,8 +86,6 @@ namespace DeadOrDie.Mock
             float jitter = Hitstop > 0 && this is MockDummy ? Random.Range(-0.06f, 0.06f) : 0f;
             transform.position = new Vector3(Pos.x + jitter, Pos.y, 0f);
             VisualScale = Vector2.Lerp(VisualScale, Vector2.one, 1f - Mathf.Exp(-18f * Time.deltaTime));
-            Body.transform.localScale = new Vector3(Size.x * VisualScale.x, Size.y * VisualScale.y, 1f);
-            Body.transform.localPosition = new Vector3(0f, Size.y * VisualScale.y * 0.5f, 0f);
         }
 
         public void Squash(float x, float y) => VisualScale = new Vector2(x, y);

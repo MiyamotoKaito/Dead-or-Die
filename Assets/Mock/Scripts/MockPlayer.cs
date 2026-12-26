@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace DeadOrDie.Mock
 {
-    /// <summary>刀のスピード型・仮キャラ。状態は Neutral / Move / Dash の3つだけ。</summary>
+    /// <summary>操作するキャラ。状態は Neutral / Move / Dash の3つだけ。</summary>
     public sealed class MockPlayer : MockBody
     {
         enum State { Neutral, Move, Dash }
@@ -15,7 +15,6 @@ namespace DeadOrDie.Mock
         public MockMove CurrentMove { get; private set; }
         public int MoveFrame { get; private set; }
         bool hitThisMove;
-        int slashEmittedFrame = -1;
         readonly HashSet<int> hitKeys = new HashSet<int>();
 
         int dashFrame;
@@ -30,15 +29,10 @@ namespace DeadOrDie.Mock
         int airDashesLeft;
         public int SkillCooldown { get; private set; }
 
-        SpriteRenderer blade;
-        static readonly Color BodyColor = new Color(0.30f, 0.75f, 1f);
-
-        /// <summary>一枚絵で描くキャラの見た目（null なら箱で描く）。</summary>
+        /// <summary>一枚絵で描くキャラの見た目。</summary>
         public MockPuppet Puppet { get; private set; }
         /// <summary>技の演出から画面揺れなどを呼ぶための参照。</summary>
         public MockWorld Stage => World;
-        public MockCharacter Character { get; private set; }
-        public Color SparkColor => Character != null ? Character.SparkColor : new Color(1f, 0.95f, 0.7f);
         public bool IsDashing => state == State.Dash;
         public bool IsSkidding => state == State.Neutral && skidFrame >= 0;
         public int SkidFrame => skidFrame;
@@ -52,26 +46,12 @@ namespace DeadOrDie.Mock
         public bool IsActing => state != State.Neutral;
         public string StateLabel => state == State.Move ? CurrentMove.Name : state == State.Dash ? "ダッシュ" : (Grounded ? "地上" : "空中");
 
-        public override void Init(MockWorld world, Vector2 pos, Color color, int order)
-        {
-            base.Init(world, pos, color, order);
-            blade = MockSprites.CreateBox("Blade", transform, new Color(0.9f, 0.95f, 1f), order + 1);
-        }
-
         /// <summary>キャラを差し替える（技・見た目）。状態はニュートラルに戻す。</summary>
         public void SetCharacter(MockCharacter c)
         {
-            Character = c;
             Moves = c.CreateMoves();
-            if (c.Frames != null && Puppet == null) Puppet = MockPuppet.Create(transform, 22);
-            if (c.Frames == null && Puppet != null)
-            {
-                Destroy(Puppet.gameObject);
-                Puppet = null;
-            }
-            if (Puppet != null) Puppet.UseFrames(c.Frames);
-            Body.enabled = Puppet == null;
-            blade.enabled = Puppet == null;
+            if (Puppet == null) Puppet = MockPuppet.Create(transform, 22);
+            Puppet.UseFrames(c.Frames);
             EnterNeutral();
         }
 
@@ -193,19 +173,13 @@ namespace DeadOrDie.Mock
             if (MoveFrame >= m.JumpCancelFrom && hitThisMove && TryJump()) return;
 
             // 地上では、無重力の技でも足を床に着けておく（浮いた扱いになると、技の終わりに落下と着地の絵が出てしまう）
-            bool landed = Integrate(Grounded && Vel.y <= 0f ? 1f : m.GravityScale);
+            Integrate(Grounded && Vel.y <= 0f ? 1f : m.GravityScale);
 
             if (m.Air && Grounded && MoveFrame > 1)
             {
                 if (m.LandMove == null) EnterNeutral(); // 待機に戻る着地だけ、沈み込みや滑りの絵につなぐ
                 OnLand();
                 if (m.LandMove != null) StartMove(m.LandMove);
-                return;
-            }
-            if (landed && MoveFrame >= m.LandCheckFrom)
-            {
-                EnterNeutral();
-                OnLand();
                 return;
             }
             if (MoveFrame >= m.Total)
@@ -233,7 +207,6 @@ namespace DeadOrDie.Mock
             MoveFrame = 0;
             hitThisMove = false;
             hitKeys.Clear();
-            slashEmittedFrame = -1;
             TickMove(); // 入力したTickから1フレーム目を進める
         }
 
@@ -242,7 +215,6 @@ namespace DeadOrDie.Mock
             // 同時に押されていたら重い方を優先
             (MockButton.Heavy, AttackButton.Heavy),
             (MockButton.Medium, AttackButton.Medium),
-            (MockButton.Light, AttackButton.Light),
         };
 
         /// <summary>溜まっている攻撃入力から、コンボグラフで次の技を探して出す。</summary>
@@ -292,11 +264,7 @@ namespace DeadOrDie.Mock
             else Vel.x = Mathf.MoveTowards(Vel.x, Facing * World.RunSpeed, 120f * MockWorld.Dt);
             if (air && dashFrame <= World.DashFrames) Vel.y = 0f;
 
-            if (dashFrame % 2 == 0)
-            {
-                if (Puppet != null) Puppet.Afterimage(new Color(1f, 0.6f, 0.82f, 0.35f));
-                else MockVfx.Afterimage(Pos, Size, new Color(0.3f, 0.75f, 1f, 0.5f));
-            }
+            if (dashFrame % 2 == 0) Puppet.Afterimage(new Color(1f, 0.6f, 0.82f, 0.35f));
 
             if (TrySuper(Input.BufferFrames)) return;
             if (dashFrame >= 4 && TryAttackFrom(Grounded ? Moves.GroundDash : Moves.AirDash)) return;
@@ -369,8 +337,8 @@ namespace DeadOrDie.Mock
             dashJump = false;
             if (state == State.Neutral) TickSkid(); // 走りの絵を挟まず、着地したフレームから滑り始める
             landFrame = state == State.Neutral && !IsSkidding && Input.MoveX == 0f ? 0 : -1;
-            // しゃがんだ絵が出るときは、つぶすのを軽くする（絵の無い仮のキャラは、つぶれだけで着地を見せる）
-            if (IsLanding && Puppet != null) Squash(1.08f, 0.94f);
+            // しゃがんだ絵が出るときは、つぶすのを軽くする
+            if (IsLanding) Squash(1.08f, 0.94f);
             else Squash(1.25f, 0.8f);
         }
 
@@ -398,55 +366,10 @@ namespace DeadOrDie.Mock
             if (!Grounded) airDashesLeft = World.AirDashes; // 空中で当てたら空中ダッシュ回復
         }
 
-        /// <summary>攻撃判定の出始めに斬撃エフェクトを出す（Tick後に呼ばれる）。</summary>
-        public void EmitSlashes()
-        {
-            if (state != State.Move || Puppet != null) return; // 一枚絵のキャラの斬撃は、技ごとの演出（Events）で出す
-            if (MoveFrame == slashEmittedFrame) return; // ヒットストップ中は進めない
-            slashEmittedFrame = MoveFrame;
-            foreach (var h in CurrentMove.Hits)
-            {
-                if (MoveFrame != h.Start) continue;
-                var box = WorldBox(h);
-                float angle = Facing > 0 ? h.SlashAngle : 180f - h.SlashAngle;
-                float length = Mathf.Max(box.Size.x, box.Size.y) * 1.15f;
-                MockVfx.Slash(box.Center, length, angle, CurrentMove.SlashColor, CurrentMove.SlashWidth);
-            }
-        }
-
         public override void SyncView()
         {
             base.SyncView();
-            if (Puppet != null)
-            {
-                Puppet.Render(this, Time.deltaTime);
-                return;
-            }
-            bool charging = state == State.Move && MoveFrame <= CurrentMove.ChargeUntil;
-            if (charging)
-            {
-                // 溜め中は橙に明滅させて「来るぞ」を見せる
-                float t = Mathf.PingPong(Time.time * 18f, 1f);
-                Body.color = Color.Lerp(new Color(1f, 0.55f, 0.2f), new Color(1f, 0.9f, 0.6f), t);
-            }
-            else
-            {
-                Body.color = state == State.Dash ? new Color(0.6f, 0.9f, 1f) :
-                             SkillCooldown > 0 && CurrentMove == Moves.Skill ? new Color(1f, 0.9f, 0.5f) : BodyColor;
-            }
-
-            // 刀の向き（溜め中は背中側に振りかぶる、攻撃中は前に突き出す）
-            bool attacking = state == State.Move && !charging;
-            if (charging)
-            {
-                blade.transform.localPosition = new Vector3(-Facing * 0.45f, Size.y * 0.85f, 0f);
-                blade.transform.localScale = new Vector3(1.3f, 0.12f, 1f);
-                blade.transform.localRotation = Quaternion.Euler(0f, 0f, Facing * -35f);
-                return;
-            }
-            blade.transform.localPosition = new Vector3(Facing * (attacking ? 0.75f : 0.35f), Size.y * 0.55f, 0f);
-            blade.transform.localScale = new Vector3(attacking ? 1.1f : 0.15f, attacking ? 0.08f : 0.9f, 1f);
-            blade.transform.localRotation = Quaternion.Euler(0f, 0f, attacking ? 0f : Facing * -20f);
+            Puppet.Render(this, Time.deltaTime);
         }
     }
 }
